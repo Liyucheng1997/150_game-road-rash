@@ -1,718 +1,1379 @@
 import * as THREE from 'three';
 import './style.css';
+import { Track, ROAD_WIDTH, PLAYER_Z } from './track.js';
+import {
+  createBike, createCar, createProp, createSkyline, createGate,
+  animateBike, triggerSwing, triggerKick, setWeapon,
+} from './meshes.js';
+import { Sound } from './audio.js';
+import {
+  BIKES, RIVAL_DEFS, WEAPON_NAMES, MAX_LEVEL,
+  levelConfig, prizeFor, loadSave, persist,
+} from './save.js';
 
-const ROAD_WIDTH = 18;
-const WORLD_DEPTH = 170;
-const FINISH_DISTANCE = 5000;
-const PLAYER_Z = 12;
-const LANES = [-6, -2, 2, 6];
-const PLAYER_MAX_HEALTH = 100;
-const BOOST_MAX = 100;
+const HW = ROAD_WIDTH / 2;
+const RIVAL_COUNT = RIVAL_DEFS.length;
+
+// ---------------------------------------------------------------- DOM
 
 const app = document.querySelector('#app');
 app.innerHTML = `
   <div class="game-root">
     <canvas class="game-canvas" aria-label="暴力摩托 3D 游戏画面"></canvas>
-    <div class="hud">
-      <div class="hud-top">
-        <div class="stat"><span class="stat-label">速度</span><span class="stat-value" data-speed>0</span></div>
-        <div class="stat"><span class="stat-label">名次</span><span class="stat-value" data-rank>1 / 8</span></div>
-        <div class="stat"><span class="stat-label">距离</span><span class="stat-value" data-distance>0 m</span></div>
-        <div class="stat"><span class="stat-label">击倒</span><span class="stat-value" data-kos>0</span></div>
-        <div class="stat"><span class="stat-label">状态</span><span class="stat-value" data-state>待命</span></div>
+    <div class="vignette" data-vignette></div>
+    <div class="labels" data-labels></div>
+    <div class="hud" data-hud hidden>
+      <div class="hud-rank"><span data-rank>8</span><small>/8</small></div>
+      <div class="hud-topright">
+        <div class="hud-time" data-time>0:00.0</div>
+        <div class="hud-level" data-hud-level>关卡 1</div>
+        <div class="hud-kos">击倒 <b data-kos>0</b></div>
       </div>
-      <div class="meters">
-        <div class="meter" title="生命"><div class="meter-fill" data-health></div></div>
-        <div class="meter" title="氮气"><div class="meter-fill boost" data-boost></div></div>
+      <div class="hud-bars">
+        <div class="bar-row"><label>体力</label><div class="bar"><i data-stamina></i></div></div>
+        <div class="bar-row"><label>车况</label><div class="bar"><i class="hp" data-bikehp></i></div></div>
+        <div class="bar-row weapon-row"><label>武器</label><b data-weapon>拳头</b></div>
       </div>
+      <div class="hud-speed"><span data-speed>0</span><small>km/h</small></div>
+      <div class="hud-progress" data-progress></div>
     </div>
     <div class="toast" data-toast></div>
-    <section class="center-panel" data-panel>
-      <h1 class="title" data-panel-title>暴力摩托 3D</h1>
-      <p class="subtitle" data-panel-text>冲过城市外环，贴身靠近对手后挥击，把他们甩到身后。路障会损血，氮气能帮你抢回速度。</p>
+    <div class="countdown" data-countdown hidden></div>
+    <section class="panel panel-menu" data-menu>
+      <h1 class="title">暴力摩托</h1>
+      <p class="title-sub">ROAD RASH 3D</p>
+      <div class="menu-stats" data-menu-stats></div>
+      <div class="level-row" data-level-row></div>
       <div class="controls">
-        <div><span class="key">W</span><span class="key">↑</span> 加速</div>
+        <div><span class="key">W</span><span class="key">↑</span> 油门</div>
         <div><span class="key">S</span><span class="key">↓</span> 刹车</div>
         <div><span class="key">A</span><span class="key">D</span> 转向</div>
-        <div><span class="key">Space</span> 近身攻击</div>
-        <div><span class="key">Shift</span> 氮气</div>
-        <div><span class="key">P</span> 暂停</div>
+        <div><span class="key">Space</span> 挥拳 / 武器</div>
+        <div><span class="key">X</span> 踢腿</div>
+        <div><span class="key">P</span> 暂停 <span class="key">M</span> 静音</div>
       </div>
       <div class="actions">
         <button class="primary-button" data-start>开始比赛</button>
-        <button class="secondary-button" data-demo>练习模式</button>
+        <button class="secondary-button" data-garage-btn>车库</button>
+      </div>
+      <p class="hint">打赢对手不加分，但很解气。摔车后跑回摩托继续跑 —— 小心别被警察逮住。</p>
+    </section>
+    <section class="panel panel-garage" data-garage hidden>
+      <h2 class="panel-title">车库</h2>
+      <div class="garage-money" data-garage-money></div>
+      <div class="garage-list" data-garage-list></div>
+      <div class="actions"><button class="secondary-button" data-garage-back>返回</button></div>
+    </section>
+    <section class="panel panel-results" data-results hidden>
+      <h2 class="panel-title" data-results-title>比赛结果</h2>
+      <div class="results-body" data-results-body></div>
+      <div class="actions">
+        <button class="primary-button" data-results-again>再来一场</button>
+        <button class="secondary-button" data-results-menu>返回菜单</button>
+      </div>
+    </section>
+    <section class="panel panel-pause" data-pause hidden>
+      <h2 class="panel-title">已暂停</h2>
+      <div class="actions">
+        <button class="primary-button" data-resume>继续</button>
+        <button class="secondary-button" data-quit>放弃比赛</button>
       </div>
     </section>
   </div>
 `;
 
-const canvas = app.querySelector('.game-canvas');
-const panel = app.querySelector('[data-panel]');
-const panelTitle = app.querySelector('[data-panel-title]');
-const panelText = app.querySelector('[data-panel-text]');
-const startButton = app.querySelector('[data-start]');
-const demoButton = app.querySelector('[data-demo]');
-const toast = app.querySelector('[data-toast]');
-const hud = {
-  speed: app.querySelector('[data-speed]'),
+const dom = {
+  canvas: app.querySelector('.game-canvas'),
+  vignette: app.querySelector('[data-vignette]'),
+  labels: app.querySelector('[data-labels]'),
+  hud: app.querySelector('[data-hud]'),
   rank: app.querySelector('[data-rank]'),
-  distance: app.querySelector('[data-distance]'),
+  time: app.querySelector('[data-time]'),
+  hudLevel: app.querySelector('[data-hud-level]'),
   kos: app.querySelector('[data-kos]'),
-  state: app.querySelector('[data-state]'),
-  health: app.querySelector('[data-health]'),
-  boost: app.querySelector('[data-boost]'),
+  stamina: app.querySelector('[data-stamina]'),
+  bikehp: app.querySelector('[data-bikehp]'),
+  weapon: app.querySelector('[data-weapon]'),
+  speed: app.querySelector('[data-speed]'),
+  progress: app.querySelector('[data-progress]'),
+  toast: app.querySelector('[data-toast]'),
+  countdown: app.querySelector('[data-countdown]'),
+  menu: app.querySelector('[data-menu]'),
+  menuStats: app.querySelector('[data-menu-stats]'),
+  levelRow: app.querySelector('[data-level-row]'),
+  start: app.querySelector('[data-start]'),
+  garageBtn: app.querySelector('[data-garage-btn]'),
+  garage: app.querySelector('[data-garage]'),
+  garageMoney: app.querySelector('[data-garage-money]'),
+  garageList: app.querySelector('[data-garage-list]'),
+  garageBack: app.querySelector('[data-garage-back]'),
+  results: app.querySelector('[data-results]'),
+  resultsTitle: app.querySelector('[data-results-title]'),
+  resultsBody: app.querySelector('[data-results-body]'),
+  resultsAgain: app.querySelector('[data-results-again]'),
+  resultsMenu: app.querySelector('[data-results-menu]'),
+  pause: app.querySelector('[data-pause]'),
+  resume: app.querySelector('[data-resume]'),
+  quit: app.querySelector('[data-quit]'),
 };
 
-const renderer = new THREE.WebGLRenderer({
-  canvas,
-  antialias: true,
-  powerPreference: 'high-performance',
-});
+// ---------------------------------------------------------------- 渲染器 / 场景
+
+const renderer = new THREE.WebGLRenderer({ canvas: dom.canvas, antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x87a7c7);
-scene.fog = new THREE.Fog(0x87a7c7, 45, 175);
+scene.background = new THREE.Color(0x8fc4e8);
+scene.fog = new THREE.Fog(0x8fc4e8, 120, 310);
 
-const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 300);
-camera.position.set(0, 8, 24);
+const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 600);
+camera.position.set(0, 5, PLAYER_Z + 11);
+
+scene.add(new THREE.HemisphereLight(0xdff2ff, 0x4a6b35, 1.45));
+const sun = new THREE.DirectionalLight(0xfff4dd, 1.9);
+sun.position.set(-28, 42, 6);
+sun.target.position.set(0, 0, -18);
+sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
+sun.shadow.camera.left = -40;
+sun.shadow.camera.right = 40;
+sun.shadow.camera.top = 70;
+sun.shadow.camera.bottom = -70;
+scene.add(sun, sun.target);
+
+const skyline = createSkyline();
+scene.add(skyline);
 
 const clock = new THREE.Clock();
 const input = new Set();
 const tmpVec = new THREE.Vector3();
+const tmpVec2 = new THREE.Vector3();
+const sound = new Sound();
 
-const materials = {
-  asphalt: new THREE.MeshStandardMaterial({ color: 0x242b31, roughness: 0.9 }),
-  shoulder: new THREE.MeshStandardMaterial({ color: 0x586044, roughness: 0.85 }),
-  lane: new THREE.MeshStandardMaterial({ color: 0xf4e9b5, roughness: 0.55 }),
-  barrier: new THREE.MeshStandardMaterial({ color: 0xb8443c, roughness: 0.65 }),
-  tire: new THREE.MeshStandardMaterial({ color: 0x101216, roughness: 0.8 }),
-  metal: new THREE.MeshStandardMaterial({ color: 0x9ba9b8, metalness: 0.45, roughness: 0.35 }),
-  player: new THREE.MeshStandardMaterial({ color: 0xffd84f, roughness: 0.45 }),
-  enemy: new THREE.MeshStandardMaterial({ color: 0xe84f59, roughness: 0.45 }),
-  rider: new THREE.MeshStandardMaterial({ color: 0x1d2430, roughness: 0.5 }),
-  skin: new THREE.MeshStandardMaterial({ color: 0xc8875f, roughness: 0.6 }),
-  obstacle: new THREE.MeshStandardMaterial({ color: 0xf06c42, roughness: 0.65 }),
-  glass: new THREE.MeshStandardMaterial({
-    color: 0x9dd6ff,
-    transparent: true,
-    opacity: 0.5,
-    roughness: 0.2,
-  }),
-};
+// ---------------------------------------------------------------- 状态
 
-const game = {
-  status: 'menu',
-  practice: false,
+const save = loadSave();
+
+const G = {
+  screen: 'menu',        // menu | garage | race | results
+  raceState: 'idle',     // idle | countdown | racing | finished | over
+  playerMode: 'ride',    // ride | fly | down | run | mount
+  paused: false,
+  level: save.unlocked,
+  cfg: null,
   time: 0,
+  countdownT: 0,
+  countdownShown: -1,
+  resultsTimer: 0,
+  overReason: '',
+  trackPos: 0,
   speed: 0,
-  targetSpeed: 44,
-  maxSpeed: 60,
-  distance: 0,
-  health: PLAYER_MAX_HEALTH,
-  boost: BOOST_MAX,
+  throttle: 0,
+  stamina: 100,
+  bikeHP: 100,
+  weapon: 0,
   kos: 0,
-  attackCooldown: 0,
-  hitFlash: 0,
+  attackCd: 0,
+  hitCd: 0,
   shake: 0,
-  spawnTimer: 0,
-  obstacleTimer: 0,
-  roadOffset: 0,
-  rank: 1,
+  trafficT: 5,
+  finishTime: null,
+  finalRank: 8,
+  rank: 8,
+  fov: 62,
 };
 
-const world = {
-  roadPieces: [],
-  lanePieces: [],
-  props: [],
-  enemies: [],
-  obstacles: [],
-  particles: [],
-};
+let track = null;
+let rivals = [];
+let cars = [];
+let props = [];
+let particles = [];
+let cop = null;
+let copSpawned = false;
+let gates = [];
+let crash = null;
+let progressDots = [];
 
 const player = {
   x: 0,
-  lateralVelocity: 0,
+  latV: 0,
   lean: 0,
-  mesh: createBike(0xffd84f, true),
+  mesh: createBike({ color: 0xffd84f }),
+  bikeS: 0,
+  bikeX: 0,
+  bikeV: 0,
+  tip: 0,
 };
+player.mesh.visible = false;
 scene.add(player.mesh);
 
-initScene();
-resize();
-requestAnimationFrame(loop);
+// ---------------------------------------------------------------- 输入
 
 window.addEventListener('resize', resize);
 window.addEventListener('keydown', (event) => {
-  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(event.code)) {
-    event.preventDefault();
-  }
+  sound.init();
+  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(event.code)) event.preventDefault();
   input.add(event.code);
-  if (event.code === 'KeyP') togglePause();
-  if (event.code === 'Enter' && game.status !== 'playing') startGame(false);
+  if (event.repeat) return;
+  if (event.code === 'KeyM') {
+    const muted = sound.toggle();
+    showToast(muted ? '已静音' : '声音开启');
+  }
+  if (event.code === 'KeyP' && G.screen === 'race') togglePause();
+  if (event.code === 'Space' || event.code === 'KeyJ') playerAttack(false);
+  if (event.code === 'KeyX' || event.code === 'KeyK') playerAttack(true);
+  if (event.code === 'Enter') {
+    if (G.screen === 'menu') startRace(G.level);
+    else if (G.paused) togglePause();
+  }
 });
 window.addEventListener('keyup', (event) => input.delete(event.code));
-startButton.addEventListener('click', () => {
-  if (game.status === 'paused') {
-    game.status = 'playing';
-    panel.hidden = true;
-    startButton.textContent = '开始比赛';
-    return;
-  }
-  startGame(false);
+window.addEventListener('blur', () => {
+  input.clear();
+  if (G.screen === 'race' && !G.paused && G.raceState !== 'idle') togglePause();
 });
-demoButton.addEventListener('click', () => startGame(true));
+window.addEventListener('pointerdown', () => sound.init(), { once: true });
 
-function initScene() {
-  const hemi = new THREE.HemisphereLight(0xd7ebff, 0x3d3328, 1.7);
-  scene.add(hemi);
+dom.start.addEventListener('click', () => startRace(G.level));
+dom.garageBtn.addEventListener('click', () => showScreen('garage'));
+dom.garageBack.addEventListener('click', () => showScreen('menu'));
+dom.resultsAgain.addEventListener('click', () => startRace(G.level));
+dom.resultsMenu.addEventListener('click', () => showScreen('menu'));
+dom.resume.addEventListener('click', togglePause);
+dom.quit.addEventListener('click', () => {
+  G.paused = false;
+  dom.pause.hidden = true;
+  showScreen('menu');
+});
 
-  const sun = new THREE.DirectionalLight(0xffffff, 2.4);
-  sun.position.set(-18, 32, 18);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
-  sun.shadow.camera.left = -45;
-  sun.shadow.camera.right = 45;
-  sun.shadow.camera.top = 45;
-  sun.shadow.camera.bottom = -45;
-  scene.add(sun);
+// ---------------------------------------------------------------- 界面切换
 
-  const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(260, 260),
-    new THREE.MeshStandardMaterial({ color: 0x66764d, roughness: 0.95 }),
-  );
-  ground.rotation.x = -Math.PI / 2;
-  ground.position.y = -0.06;
-  ground.receiveShadow = true;
-  scene.add(ground);
-
-  for (let i = 0; i < 8; i += 1) {
-    const road = new THREE.Mesh(new THREE.PlaneGeometry(ROAD_WIDTH, 32), materials.asphalt);
-    road.rotation.x = -Math.PI / 2;
-    road.position.z = 20 - i * 32;
-    road.receiveShadow = true;
-    scene.add(road);
-    world.roadPieces.push(road);
-
-    const shoulderL = new THREE.Mesh(new THREE.BoxGeometry(1, 0.18, 32), materials.shoulder);
-    shoulderL.position.set(-ROAD_WIDTH / 2 - 0.5, 0.02, road.position.z);
-    shoulderL.receiveShadow = true;
-    scene.add(shoulderL);
-    world.roadPieces.push(shoulderL);
-
-    const shoulderR = shoulderL.clone();
-    shoulderR.position.x = ROAD_WIDTH / 2 + 0.5;
-    scene.add(shoulderR);
-    world.roadPieces.push(shoulderR);
+function showScreen(name) {
+  G.screen = name;
+  dom.menu.hidden = name !== 'menu';
+  dom.garage.hidden = name !== 'garage';
+  dom.results.hidden = name !== 'results';
+  dom.hud.hidden = name !== 'race';
+  dom.pause.hidden = true;
+  dom.countdown.hidden = true;
+  G.paused = false;
+  if (name !== 'race') {
+    G.raceState = 'idle';
+    clearLabels();
   }
-
-  for (let i = 0; i < 40; i += 1) {
-    const lane = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.04, 4.4), materials.lane);
-    lane.position.set(0, 0.04, 22 - i * 7);
-    lane.receiveShadow = true;
-    scene.add(lane);
-    world.lanePieces.push(lane);
-  }
-
-  createRoadside();
+  if (name === 'menu') renderMenu();
+  if (name === 'garage') renderGarage();
 }
 
-function createRoadside() {
-  for (let i = 0; i < 48; i += 1) {
-    const z = 26 - i * 8;
-    const side = i % 2 === 0 ? -1 : 1;
-    const group = new THREE.Group();
-    group.position.set(side * randomBetween(17, 34), 0, z);
-
-    if (i % 5 === 0) {
-      const building = new THREE.Mesh(
-        new THREE.BoxGeometry(randomBetween(4, 8), randomBetween(6, 18), randomBetween(4, 8)),
-        new THREE.MeshStandardMaterial({ color: new THREE.Color().setHSL(randomBetween(0.02, 0.12), 0.35, randomBetween(0.35, 0.6)) }),
-      );
-      building.position.y = building.geometry.parameters.height / 2;
-      building.castShadow = true;
-      building.receiveShadow = true;
-      group.add(building);
-    } else {
-      const trunk = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.18, 0.26, 2.6, 7),
-        new THREE.MeshStandardMaterial({ color: 0x5a3b22, roughness: 0.9 }),
-      );
-      trunk.position.y = 1.3;
-      trunk.castShadow = true;
-      const crown = new THREE.Mesh(
-        new THREE.ConeGeometry(randomBetween(1.1, 1.9), randomBetween(2.6, 4.2), 8),
-        new THREE.MeshStandardMaterial({ color: 0x2f7d46, roughness: 0.85 }),
-      );
-      crown.position.y = 3.5;
-      crown.castShadow = true;
-      group.add(trunk, crown);
-    }
-
-    scene.add(group);
-    world.props.push(group);
+function renderMenu() {
+  dom.menuStats.innerHTML = `
+    <div class="stat-chip">资金 <b>$${save.money}</b></div>
+    <div class="stat-chip">座驾 <b>${BIKES[save.bike].name}</b></div>
+    <div class="stat-chip">已解锁 <b>关卡 ${save.unlocked}</b></div>
+  `;
+  let chips = '<span class="level-label">选择关卡</span>';
+  for (let i = 1; i <= MAX_LEVEL; i += 1) {
+    const locked = i > save.unlocked;
+    chips += `<button class="level-chip${i === G.level ? ' active' : ''}${locked ? ' locked' : ''}" data-level="${i}" ${locked ? 'disabled' : ''}>${locked ? '🔒' : i}</button>`;
+  }
+  dom.levelRow.innerHTML = chips;
+  for (const btn of dom.levelRow.querySelectorAll('[data-level]')) {
+    btn.addEventListener('click', () => {
+      G.level = Number(btn.dataset.level);
+      renderMenu();
+    });
   }
 }
 
-function createBike(color, isPlayer = false) {
-  const group = new THREE.Group();
-  group.userData.baseColor = color;
-
-  const bodyMat = new THREE.MeshStandardMaterial({ color, roughness: 0.45 });
-  const accentMat = isPlayer ? materials.player : materials.enemy;
-
-  const rearWheel = wheelMesh();
-  rearWheel.position.set(0, 0.48, 0.82);
-  const frontWheel = wheelMesh();
-  frontWheel.position.set(0, 0.48, -1);
-  group.add(rearWheel, frontWheel);
-
-  const frame = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.42, 1.9), bodyMat);
-  frame.position.y = 0.92;
-  frame.castShadow = true;
-  group.add(frame);
-
-  const tank = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.36, 0.8), accentMat);
-  tank.position.set(0, 1.22, -0.25);
-  tank.castShadow = true;
-  group.add(tank);
-
-  const fork = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.9, 0.12), materials.metal);
-  fork.position.set(0, 0.96, -1.18);
-  fork.rotation.x = -0.28;
-  fork.castShadow = true;
-  group.add(fork);
-
-  const head = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.22, 0.22), materials.glass);
-  head.position.set(0, 1.25, -1.42);
-  group.add(head);
-
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.72, 0.36), materials.rider);
-  torso.position.set(0, 1.76, -0.1);
-  torso.rotation.x = 0.22;
-  torso.castShadow = true;
-  group.add(torso);
-
-  const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.32, 18, 12), bodyMat);
-  helmet.position.set(0, 2.22, -0.38);
-  helmet.castShadow = true;
-  group.add(helmet);
-
-  const armL = limb(0.13, 0.62, materials.skin);
-  armL.position.set(-0.42, 1.78, -0.42);
-  armL.rotation.z = 0.55;
-  armL.rotation.x = -0.75;
-  const armR = limb(0.13, 0.62, materials.skin);
-  armR.position.set(0.42, 1.78, -0.42);
-  armR.rotation.z = -0.55;
-  armR.rotation.x = -0.75;
-  group.add(armL, armR);
-  group.userData.leftArm = armL;
-  group.userData.rightArm = armR;
-
-  const club = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.95), materials.metal);
-  club.position.set(0.72, 1.78, -0.38);
-  club.rotation.z = -0.42;
-  club.castShadow = true;
-  group.add(club);
-  group.userData.club = club;
-
-  group.scale.setScalar(isPlayer ? 1.08 : 0.98);
-  return group;
-}
-
-function wheelMesh() {
-  const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.28, 24), materials.tire);
-  wheel.rotation.z = Math.PI / 2;
-  wheel.castShadow = true;
-  return wheel;
-}
-
-function limb(radius, length, material) {
-  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, length, 10), material);
-  mesh.castShadow = true;
-  return mesh;
-}
-
-function startGame(practice) {
-  resetWorld();
-  game.status = 'playing';
-  game.practice = practice;
-  game.targetSpeed = practice ? 40 : 48;
-  game.maxSpeed = practice ? 54 : 66;
-  game.speed = 26;
-  game.health = PLAYER_MAX_HEALTH;
-  game.boost = BOOST_MAX;
-  game.distance = 0;
-  game.kos = 0;
-  game.spawnTimer = 0.4;
-  game.obstacleTimer = 1.2;
-  game.rank = 8;
-  panel.hidden = true;
-  showToast(practice ? '练习开始' : '比赛开始');
-}
-
-function resetWorld() {
-  for (const enemy of world.enemies) scene.remove(enemy.mesh);
-  for (const obstacle of world.obstacles) scene.remove(obstacle.mesh);
-  for (const particle of world.particles) scene.remove(particle.mesh);
-  world.enemies = [];
-  world.obstacles = [];
-  world.particles = [];
-  player.x = 0;
-  player.lateralVelocity = 0;
-  player.mesh.position.set(0, 0, PLAYER_Z);
-  player.mesh.rotation.set(0, 0, 0);
-  game.time = 0;
-  game.attackCooldown = 0;
-  game.shake = 0;
+function renderGarage() {
+  dom.garageMoney.innerHTML = `资金 <b>$${save.money}</b>`;
+  dom.garageList.innerHTML = BIKES.map((bike, i) => {
+    const owned = save.owned[i];
+    const active = save.bike === i;
+    const btn = active
+      ? '<button class="secondary-button" disabled>使用中</button>'
+      : owned
+        ? `<button class="primary-button" data-use="${i}">使用</button>`
+        : `<button class="primary-button" data-buy="${i}" ${save.money < bike.price ? 'disabled' : ''}>购买 $${bike.price}</button>`;
+    const barWidth = (v, max) => Math.round((v / max) * 100);
+    return `
+      <div class="bike-card${active ? ' active' : ''}">
+        <div class="bike-head"><b>${bike.name}</b><span>${bike.desc}</span></div>
+        <div class="bike-stat"><label>极速</label><div class="bar"><i style="width:${barWidth(bike.maxSpeed, 70)}%"></i></div><span>${Math.round(bike.maxSpeed * 3.6)} km/h</span></div>
+        <div class="bike-stat"><label>加速</label><div class="bar"><i style="width:${barWidth(bike.accel, 24)}%"></i></div></div>
+        <div class="bike-stat"><label>操控</label><div class="bar"><i style="width:${barWidth(bike.handling, 16)}%"></i></div></div>
+        ${btn}
+      </div>
+    `;
+  }).join('');
+  for (const btn of dom.garageList.querySelectorAll('[data-buy]')) {
+    btn.addEventListener('click', () => {
+      const i = Number(btn.dataset.buy);
+      if (save.money >= BIKES[i].price) {
+        save.money -= BIKES[i].price;
+        save.owned[i] = true;
+        save.bike = i;
+        persist(save);
+        showToast(`买下 ${BIKES[i].name}!`);
+        renderGarage();
+      }
+    });
+  }
+  for (const btn of dom.garageList.querySelectorAll('[data-use]')) {
+    btn.addEventListener('click', () => {
+      save.bike = Number(btn.dataset.use);
+      persist(save);
+      renderGarage();
+    });
+  }
 }
 
 function togglePause() {
-  if (game.status === 'playing') {
-    game.status = 'paused';
-    panelTitle.textContent = '已暂停';
-    panelText.textContent = '调整一下节奏，继续后会从当前路段接着跑。';
-    startButton.textContent = '继续';
-    demoButton.textContent = '重新练习';
-    panel.hidden = false;
-  } else if (game.status === 'paused') {
-    game.status = 'playing';
-    panel.hidden = true;
-    startButton.textContent = '开始比赛';
+  if (G.screen !== 'race' || G.raceState === 'idle') return;
+  G.paused = !G.paused;
+  dom.pause.hidden = !G.paused;
+}
+
+// ---------------------------------------------------------------- 比赛生命周期
+
+function startRace(level) {
+  teardownRace();
+  G.level = level;
+  G.cfg = levelConfig(level);
+  track = new Track(G.cfg.length, G.cfg.curviness, G.cfg.hilliness);
+  scene.add(track.ribbon);
+
+  buildProps();
+  buildRivals();
+  buildGates();
+  cars = [];
+  cop = null;
+  copSpawned = false;
+  crash = null;
+
+  Object.assign(G, {
+    raceState: 'countdown',
+    playerMode: 'ride',
+    time: 0,
+    countdownT: 3.6,
+    countdownShown: -1,
+    resultsTimer: 0,
+    trackPos: 0,
+    speed: 0,
+    stamina: 100,
+    bikeHP: 100,
+    weapon: 0,
+    kos: 0,
+    attackCd: 0,
+    hitCd: 0,
+    shake: 0,
+    trafficT: 6,
+    finishTime: null,
+    rank: 8,
+  });
+  player.x = 0;
+  player.latV = 0;
+  player.lean = 0;
+  player.mesh.visible = true;
+  player.mesh.rotation.set(0, 0, 0);
+  setWeapon(player.mesh, 0);
+  dom.hudLevel.textContent = `关卡 ${level}`;
+  buildProgressDots();
+  showScreen('race');
+  dom.countdown.hidden = false;
+}
+
+function teardownRace() {
+  if (track) scene.remove(track.ribbon);
+  track = null;
+  for (const r of rivals) { scene.remove(r.mesh); if (r.label) r.label.remove(); }
+  rivals = [];
+  for (const c of cars) scene.remove(c.mesh);
+  cars = [];
+  for (const p of props) scene.remove(p.mesh);
+  props = [];
+  for (const p of particles) scene.remove(p.mesh);
+  particles = [];
+  for (const g of gates) scene.remove(g.mesh);
+  gates = [];
+  if (cop) { scene.remove(cop.mesh); if (cop.label) cop.label.remove(); cop = null; }
+  restoreRider();
+  player.mesh.visible = false;
+  clearLabels();
+}
+
+function buildRivals() {
+  const playerTop = BIKES[save.bike].maxSpeed;
+  const weapons = [2, 1, 1, 0, 0, 0, 0].sort(() => Math.random() - 0.5);
+  rivals = RIVAL_DEFS.map((def, i) => {
+    const mesh = createBike({ color: def.color });
+    scene.add(mesh);
+    const weapon = weapons[i];
+    setWeapon(mesh, weapon);
+    const label = document.createElement('div');
+    label.className = 'tag';
+    label.textContent = def.name;
+    label.style.color = `#${new THREE.Color(def.color).getHexString()}`;
+    dom.labels.appendChild(label);
+    return {
+      name: def.name,
+      color: def.color,
+      mesh,
+      label,
+      s: 6 + Math.random() * 10,
+      x: -6 + (i % 4) * 4 + Math.random(),
+      v: 0,
+      topSpeed: Math.max(playerTop * 0.9, (G.cfg.rivalBase + playerTop) * 0.485) * rb(0.92, 1.02),
+      accel: rb(10, 14),
+      stamina: 100,
+      weapon,
+      state: 'ride',
+      downT: 0,
+      tipDir: 1,
+      attackT: rb(2, 4),
+      laneT: rb(1, 4),
+      targetX: rb(-6, 6),
+      aggr: rb(0.4, 1.1),
+      seed: Math.random() * 10,
+      finishTime: null,
+    };
+  });
+}
+
+function buildProps() {
+  props = [];
+  const addProp = (type, s, x) => {
+    const mesh = createProp(type);
+    scene.add(mesh);
+    props.push({ mesh, type, s, x, span: 0, radius: mesh.userData.radius, solid: mesh.userData.solid, label: mesh.userData.label });
+    return props[props.length - 1];
+  };
+  // 电线杆：固定节奏、贴近路边（原版味道）
+  for (let i = 0; i < 16; i += 1) {
+    const p = addProp('pole', -20 + i * 55, (i % 2 === 0 ? -1 : 1) * 9.8);
+    p.span = 16 * 55;
   }
+  for (let i = 0; i < 24; i += 1) {
+    const p = addProp('tree', -10 + i * 36 + rb(0, 20), (Math.random() < 0.5 ? -1 : 1) * rb(11, 30));
+    p.span = 24 * 36;
+  }
+  for (let i = 0; i < 18; i += 1) {
+    const p = addProp('bush', i * 48 + rb(0, 30), (Math.random() < 0.5 ? -1 : 1) * rb(9, 16));
+    p.span = 18 * 48;
+  }
+  for (let i = 0; i < 6; i += 1) {
+    const p = addProp('sign', 120 + i * 150 + rb(0, 60), (Math.random() < 0.5 ? -1 : 1) * 9.6);
+    p.span = 6 * 150;
+  }
+  for (let i = 0; i < 4; i += 1) {
+    const p = addProp('billboard', 200 + i * 260 + rb(0, 80), (Math.random() < 0.5 ? -1 : 1) * rb(13, 17));
+    p.span = 4 * 260;
+  }
+  for (let i = 0; i < 4; i += 1) {
+    const p = addProp('house', 300 + i * 330 + rb(0, 120), (Math.random() < 0.5 ? -1 : 1) * rb(20, 38));
+    p.span = 4 * 330;
+  }
+}
+
+function buildGates() {
+  const start = createGate('START');
+  const finish = createGate('FINISH');
+  scene.add(start, finish);
+  gates = [
+    { mesh: start, s: 20 },
+    { mesh: finish, s: G.cfg.length },
+  ];
+}
+
+function buildProgressDots() {
+  dom.progress.innerHTML = '<i class="track-line"></i>';
+  progressDots = [];
+  for (const r of rivals) {
+    const dot = document.createElement('span');
+    dot.className = 'dot';
+    dot.style.background = `#${new THREE.Color(r.color).getHexString()}`;
+    dom.progress.appendChild(dot);
+    progressDots.push({ dot, get: () => r.s });
+  }
+  const pdot = document.createElement('span');
+  pdot.className = 'dot player';
+  dom.progress.appendChild(pdot);
+  progressDots.push({ dot: pdot, get: () => G.trackPos });
+}
+
+// ---------------------------------------------------------------- 主循环
+
+requestAnimationFrame(loop);
+resize();
+showScreen('menu');
+// 菜单背景：先生成一条静态赛道当布景
+bootBackdrop();
+
+function bootBackdrop() {
+  G.cfg = levelConfig(1);
+  track = new Track(G.cfg.length, G.cfg.curviness, G.cfg.hilliness);
+  scene.add(track.ribbon);
+  buildProps();
+  track.updateProjection(0);
+  track.updateRibbon();
+  positionProps();
+  camera.position.set(0, 5, PLAYER_Z + 11);
+  camera.lookAt(0, 1.5, PLAYER_Z - 40);
 }
 
 function loop() {
   const dt = Math.min(clock.getDelta(), 0.033);
-  if (game.status === 'playing') update(dt);
-  render();
+  if (G.screen === 'race' && !G.paused && G.raceState !== 'idle') update(dt);
+  renderer.render(scene, camera);
   requestAnimationFrame(loop);
 }
 
 function update(dt) {
-  game.time += dt;
-  game.attackCooldown = Math.max(0, game.attackCooldown - dt);
-  game.hitFlash = Math.max(0, game.hitFlash - dt);
-  game.shake = Math.max(0, game.shake - dt * 8);
+  G.time += dt;
+  G.attackCd = Math.max(0, G.attackCd - dt);
+  G.hitCd = Math.max(0, G.hitCd - dt);
+  G.shake = Math.max(0, G.shake - dt * 3);
 
-  const accelerating = input.has('KeyW') || input.has('ArrowUp');
-  const braking = input.has('KeyS') || input.has('ArrowDown');
-  const boosting = input.has('ShiftLeft') || input.has('ShiftRight');
-  const boostActive = boosting && game.boost > 0 && game.speed > 26;
-  const speedGoal = accelerating ? game.targetSpeed : 30;
-  const brakingGoal = braking ? 17 : speedGoal;
-  game.speed = approach(game.speed, brakingGoal + (boostActive ? 18 : 0), (accelerating ? 18 : 10) * dt);
-  game.speed = Math.min(game.speed, game.maxSpeed + (boostActive ? 20 : 0));
+  if (G.countdownT > 0) updateCountdown(dt);
 
-  if (boostActive) {
-    game.boost = Math.max(0, game.boost - 34 * dt);
-  } else {
-    game.boost = Math.min(BOOST_MAX, game.boost + 9 * dt);
-  }
+  updatePlayer(dt);
+  track.updateProjection(G.trackPos);
+  track.updateRibbon();
 
-  const steer = (input.has('KeyA') || input.has('ArrowLeft') ? 1 : 0) - (input.has('KeyD') || input.has('ArrowRight') ? 1 : 0);
-  player.lateralVelocity = approach(player.lateralVelocity, steer * -11.5, 20 * dt);
-  player.x += player.lateralVelocity * dt * (0.55 + game.speed / 75);
-  player.x = THREE.MathUtils.clamp(player.x, -ROAD_WIDTH / 2 + 1, ROAD_WIDTH / 2 - 1);
-  player.lean = approach(player.lean, steer * 0.38, 5.8 * dt);
-  player.mesh.position.set(player.x, 0, PLAYER_Z);
-  player.mesh.rotation.z = player.lean;
-  player.mesh.rotation.y = -player.lateralVelocity * 0.025;
-  animateBike(player.mesh, dt, game.speed, false);
-
-  if (input.has('Space')) attack();
-
-  game.distance += game.speed * dt * 1.55;
-  game.roadOffset += game.speed * dt;
-  scrollWorld(dt);
-  updateSpawns(dt);
-  updateEnemies(dt);
-  updateObstacles(dt);
+  updateRivals(dt);
+  updateCop(dt);
+  updateTraffic(dt);
+  positionProps();
+  checkPropCollisions();
   updateParticles(dt);
+  updateGates();
   updateCamera(dt);
   updateHud();
-  checkGameEnd();
+  updateLabels();
+
+  const throttleOn = (input.has('KeyW') || input.has('ArrowUp')) && G.playerMode === 'ride';
+  sound.engine(G.speed, throttleOn ? 1 : 0, G.raceState === 'countdown' || G.raceState === 'racing' || G.raceState === 'finished');
+  sound.siren(!!cop && Math.abs(cop.s - G.trackPos) < 160, G.time);
+
+  if (G.raceState === 'racing' && G.trackPos >= track.length) {
+    G.raceState = 'finished';
+    G.finishTime = G.time;
+    G.finalRank = G.rank;
+    G.resultsTimer = 2.4;
+    showToast('冲过终点!');
+    sound.blip(880, 0.4, 'square', 0.25);
+  }
+  if ((G.raceState === 'finished' || G.raceState === 'over') && G.resultsTimer > 0) {
+    G.resultsTimer -= dt;
+    if (G.resultsTimer <= 0) finishRace();
+  }
 }
 
-function scrollWorld(dt) {
-  const travel = game.speed * dt;
-  for (const mesh of [...world.roadPieces, ...world.lanePieces, ...world.props]) {
-    mesh.position.z += travel;
-    const wrapAt = mesh.geometry?.parameters?.depth ? 72 : 38;
-    if (mesh.position.z > wrapAt) {
-      mesh.position.z -= WORLD_DEPTH + randomBetween(0, 14);
-      if (world.props.includes(mesh)) {
-        const side = mesh.position.x < 0 ? -1 : 1;
-        mesh.position.x = side * randomBetween(17, 34);
+function updateCountdown(dt) {
+  G.countdownT -= dt;
+  const n = Math.ceil(G.countdownT - 0.6);
+  if (G.countdownT <= 0) {
+    dom.countdown.hidden = true;
+  } else if (n <= 0) {
+    if (G.countdownShown !== 0) {
+      G.countdownShown = 0;
+      dom.countdown.textContent = 'GO!';
+      dom.countdown.classList.add('go');
+      sound.blip(880, 0.3, 'square', 0.3);
+      G.raceState = 'racing';
+      G.time = 0;
+    }
+  } else if (n !== G.countdownShown) {
+    G.countdownShown = n;
+    dom.countdown.textContent = String(n);
+    dom.countdown.classList.remove('go');
+    sound.blip(440, 0.15, 'square', 0.22);
+  }
+}
+
+// ---------------------------------------------------------------- 玩家
+
+function updatePlayer(dt) {
+  if (G.playerMode !== 'ride') {
+    updateCrash(dt);
+    return;
+  }
+
+  const bike = BIKES[save.bike];
+  const canDrive = G.raceState === 'racing' || G.raceState === 'finished';
+  const throttle = canDrive && (input.has('KeyW') || input.has('ArrowUp'));
+  const brake = canDrive && (input.has('KeyS') || input.has('ArrowDown'));
+
+  if (G.raceState === 'finished') {
+    G.speed = approach(G.speed, 10, 10 * dt);
+  } else if (brake) {
+    G.speed = approach(G.speed, 0, 30 * dt);
+  } else if (throttle) {
+    const a = bike.accel * Math.max(0.25, 1 - (G.speed / bike.maxSpeed) * 0.6);
+    G.speed = approach(G.speed, bike.maxSpeed, a * dt);
+  } else {
+    G.speed = approach(G.speed, 0, 5 * dt);
+  }
+  // 坡度影响
+  G.speed = Math.max(0, G.speed - track.slopeAt(G.trackPos) * 14 * dt);
+
+  const onGrass = Math.abs(player.x) > HW + 0.3;
+  if (onGrass) {
+    G.speed = approach(G.speed, Math.min(G.speed, 22), 22 * dt);
+    G.shake = Math.max(G.shake, 0.25);
+  }
+
+  const steer = (canDrive ? 1 : 0) * ((input.has('KeyD') || input.has('ArrowRight') ? 1 : 0) - (input.has('KeyA') || input.has('ArrowLeft') ? 1 : 0));
+  const maxLat = bike.handling * (0.45 + 0.55 * Math.min(G.speed / 35, 1));
+  player.latV = approach(player.latV, steer * maxLat, 42 * dt);
+  player.x += player.latV * dt;
+  // 离心力：过弯必须主动打方向
+  player.x -= track.curvatureAt(G.trackPos) * G.speed * G.speed * 0.85 * dt;
+  player.x = THREE.MathUtils.clamp(player.x, -12.8, 12.8);
+
+  G.trackPos += G.speed * dt;
+
+  player.lean = approach(player.lean, steer * 0.4 + track.curvatureAt(G.trackPos) * G.speed * 1.4, 4.5 * dt);
+  const bounce = Math.sin(G.time * 13) * 0.03 * Math.min(G.speed / 20, 1) * (onGrass ? 4 : 1);
+  player.mesh.position.set(player.x, Math.max(0, bounce), PLAYER_Z);
+  player.mesh.rotation.set(throttle && G.speed < 9 && G.raceState === 'racing' ? -0.16 : 0, -player.latV * 0.02, -player.lean);
+  animateBike(player.mesh, dt, G.speed, G.time);
+
+  G.stamina = Math.min(100, G.stamina + 1.5 * dt);
+  checkCarCollisions();
+}
+
+function damagePlayer(amount, cause) {
+  if (G.hitCd > 0 || G.playerMode !== 'ride' || G.raceState !== 'racing') return;
+  G.stamina -= amount;
+  G.hitCd = 0.45;
+  G.shake = Math.max(G.shake, 0.8);
+  flashVignette();
+  sound.punch();
+  showToast(cause);
+  if (G.stamina <= 0) {
+    G.stamina = 0;
+    crashPlayer(cause);
+  }
+}
+
+function playerAttack(kick) {
+  if (G.screen !== 'race' || G.raceState !== 'racing' || G.playerMode !== 'ride') return;
+  if (G.attackCd > 0) return;
+  G.attackCd = kick ? 0.62 : 0.46;
+
+  const reach = kick ? 2.5 : [2.6, 3.1, 3.5][G.weapon];
+  const dmg = kick ? 15 : [22, 34, 45][G.weapon];
+  let hit = false;
+
+  const targets = [...rivals];
+  if (cop) targets.push(cop);
+  for (const t of targets) {
+    if (t.state !== 'ride') continue;
+    const ds = t.s - G.trackPos;
+    const dx = t.x - player.x;
+    if (Math.abs(dx) < reach && ds > -2 && ds < 4.5) {
+      hit = true;
+      t.stamina -= dmg;
+      t.x += Math.sign(dx || 1) * (kick ? 3.0 : 1.5);
+      t.v = Math.max(6, t.v - (kick ? 3 : 1.5));
+      burst(t.mesh.position, 0xfff0a0, 10);
+      if (!kick && t.weapon > G.weapon && Math.random() < 0.35) {
+        G.weapon = t.weapon;
+        t.weapon = 0;
+        setWeapon(player.mesh, G.weapon);
+        setWeapon(t.mesh, 0);
+        showToast(`抢到${WEAPON_NAMES[G.weapon]}!`);
+      }
+      if (t.stamina <= 0) knockDown(t, true);
+    }
+  }
+
+  if (kick) triggerKick(player.mesh);
+  else triggerSwing(player.mesh, player.latV >= 0 ? 1 : -1);
+  if (hit) sound.punch();
+  else sound.swish();
+}
+
+// ---------------------------------------------------------------- 摔车流程
+
+function crashPlayer(cause) {
+  if (G.playerMode !== 'ride') return;
+  sound.crash();
+  G.shake = 1.5;
+  showToast(cause);
+
+  const rider = player.mesh.userData.rider;
+  scene.attach(rider);
+  crash = {
+    phase: 'fly',
+    t: 0,
+    riderVel: new THREE.Vector3(rb(-2, 2), 4.5 + G.speed * 0.06, -(G.speed * 0.32 + 4)),
+    riderSpin: rb(4, 8),
+  };
+  player.bikeS = G.trackPos;
+  player.bikeX = player.x;
+  player.bikeV = G.speed * 0.7;
+  player.tip = Math.random() < 0.5 ? -1.4 : 1.4;
+  G.playerMode = 'fly';
+  G.speed = 0;
+  if (G.weapon > 0) {
+    G.weapon = 0;
+    setWeapon(player.mesh, 0);
+  }
+}
+
+function updateCrash(dt) {
+  const rider = player.mesh.userData.rider;
+  crash.t += dt;
+
+  // 摩托滑行、翻倒
+  player.bikeS += player.bikeV * dt;
+  player.bikeV = approach(player.bikeV, 0, 26 * dt);
+  const yaw = track.project(player.bikeS, player.bikeX, tmpVec);
+  player.mesh.position.copy(tmpVec);
+  const tipTarget = crash.phase === 'mount' ? 0 : player.tip;
+  player.mesh.rotation.set(0, -yaw, approach(player.mesh.rotation.z, tipTarget, crash.phase === 'mount' ? 6 * dt : 4 * dt));
+
+  if (crash.phase === 'fly') {
+    crash.riderVel.y -= 13 * dt;
+    rider.position.addScaledVector(crash.riderVel, dt);
+    rider.rotation.x += crash.riderSpin * dt;
+    if (rider.position.y <= 0.35 && crash.riderVel.y < 0) {
+      rider.position.y = 0.35;
+      crash.phase = 'down';
+      crash.t = 0;
+      rider.rotation.set(-Math.PI / 2 + 0.2, rider.rotation.y, 0.3);
+      burst(rider.position, 0xb0987a, 14);
+      sound.thud();
+    }
+  } else if (crash.phase === 'down') {
+    if (crash.t > 0.85) {
+      if (G.bikeHP <= 0) {
+        gameOver('wrecked');
+        return;
+      }
+      crash.phase = 'run';
+      crash.t = 0;
+      rider.rotation.set(0, 0, 0);
+      rider.position.y = 0;
+    }
+  } else if (crash.phase === 'run') {
+    // 跑向摩托 —— 童年名场面
+    tmpVec2.copy(player.mesh.position);
+    tmpVec2.y = 0;
+    const riderFlat = rider.position.clone().setY(0);
+    const dir = tmpVec2.sub(riderFlat);
+    const dist = dir.length();
+    if (dist < 0.9) {
+      crash.phase = 'mount';
+      crash.t = 0;
+      crash.fromPos = rider.position.clone();
+    } else {
+      dir.normalize();
+      rider.position.addScaledVector(dir, 6.5 * dt);
+      rider.position.y = Math.abs(Math.sin(crash.t * 11)) * 0.14;
+      rider.rotation.y = Math.atan2(dir.x, dir.z);
+      const swing = Math.sin(crash.t * 11) * 0.8;
+      player.mesh.userData.armL.rotation.x = swing;
+      player.mesh.userData.armR.rotation.x = -swing;
+    }
+  } else if (crash.phase === 'mount') {
+    const k = Math.min(1, crash.t / 0.45);
+    player.mesh.rotation.z = approach(player.mesh.rotation.z, 0, 6 * dt);
+    rider.position.lerpVectors(crash.fromPos, player.mesh.position, k);
+    if (k >= 1) {
+      restoreRider();
+      G.trackPos = player.bikeS;
+      // 重新上车时回到路面内，避免原地再次撞上路边障碍
+      player.x = THREE.MathUtils.clamp(player.bikeX, -(HW - 1.2), HW - 1.2);
+      player.latV = 0;
+      G.playerMode = 'ride';
+      G.stamina = Math.max(G.stamina, 45);
+      G.hitCd = 1.2;
+      crash = null;
+    }
+  }
+
+  // 摔倒时被警察追上 = 被捕
+  if (cop && cop.state === 'ride' && Math.abs(cop.s - G.trackPos) < 15 && G.raceState === 'racing' && crash && crash.phase !== 'fly') {
+    gameOver('busted');
+  }
+}
+
+function restoreRider() {
+  const rider = player.mesh.userData.rider;
+  const home = player.mesh.userData.riderHome;
+  if (rider.parent !== player.mesh) player.mesh.add(rider);
+  rider.position.copy(home.pos);
+  rider.rotation.copy(home.rot);
+  player.mesh.userData.armL.rotation.set(0, 0, 0);
+  player.mesh.userData.armR.rotation.set(0, 0, 0);
+  player.mesh.rotation.set(0, 0, 0);
+}
+
+function gameOver(kind) {
+  if (G.raceState !== 'racing') return;
+  G.raceState = 'over';
+  G.overReason = kind;
+  G.resultsTimer = 1.8;
+  if (kind === 'busted') {
+    showToast('你被逮捕了!');
+  } else {
+    showToast('摩托报废了!');
+    burst(player.mesh.position, 0xff8040, 26);
+  }
+}
+
+// ---------------------------------------------------------------- 对手
+
+function updateRivals(dt) {
+  const racing = G.raceState === 'racing' || G.raceState === 'finished';
+
+  for (const r of rivals) {
+    if (!racing) break;
+    const ds = r.s - G.trackPos;
+
+    if (r.state === 'down') {
+      r.downT -= dt;
+      r.v = Math.max(0, r.v - 20 * dt);
+      r.s += r.v * dt;
+      if (r.downT <= 0) {
+        r.state = 'ride';
+        r.stamina = 70;
+        r.attackT = 2;
+      }
+      continue;
+    }
+
+    let top = r.topSpeed;
+    if (ds < -350) top *= 1.2;
+    else if (ds > 450) top *= 0.86;
+    const curv = Math.abs(track.curvatureAt(r.s));
+    if (curv > 1e-4) top = Math.min(top, Math.sqrt(7.5 / curv));
+    r.v = approach(r.v, top, (r.v < top ? r.accel : 16) * dt);
+    r.s += r.v * dt;
+    if (!r.finishTime && r.s >= track.length) r.finishTime = G.time;
+
+    r.laneT -= dt;
+    if (r.laneT <= 0) {
+      r.laneT = rb(2.5, 6);
+      r.targetX = rb(-6, 6.5);
+    }
+    let tx = r.targetX;
+    for (const c of cars) {
+      const dsc = c.s - r.s;
+      if (dsc > 0 && dsc < 34 && Math.abs(c.x - r.x) < 2.6) tx = c.x > 0 ? c.x - 4.2 : c.x + 4.2;
+    }
+    if (Math.abs(ds) < 6 && Math.abs(player.x - r.x) < 4.5 && r.aggr > 0.55) {
+      tx = player.x + (r.x > player.x ? 1.2 : -1.2);
+    }
+    r.x = approach(r.x, THREE.MathUtils.clamp(tx, -7, 7), (2.5 + r.aggr * 2.5) * dt);
+
+    // 攻击玩家
+    r.attackT -= dt;
+    if (G.raceState === 'racing' && G.playerMode === 'ride' && r.attackT <= 0
+      && Math.abs(ds) < 4.5 && Math.abs(r.x - player.x) < 2.7) {
+      r.attackT = rb(1.3, 2.6);
+      triggerSwing(r.mesh, Math.sign(player.x - r.x) || 1);
+      const verb = r.weapon === 2 ? '用链条抽了你' : r.weapon === 1 ? '用铁棍打了你' : '揍了你';
+      damagePlayer(7 + r.weapon * 6 + G.level, `${r.name} ${verb}`);
+    }
+
+    // 车身碰撞玩家
+    if (G.playerMode === 'ride' && Math.abs(ds) < 2.2 && Math.abs(r.x - player.x) < 1.3) {
+      r.x += Math.sign(r.x - player.x || 1) * 1.4;
+      r.v *= 0.96;
+      damagePlayer(5, `和 ${r.name} 撞在一起`);
+    }
+
+    // 对手撞上汽车
+    for (const c of cars) {
+      if (Math.abs(c.s - r.s) < c.hl + 0.9 && Math.abs(c.x - r.x) < c.hw + 0.5) {
+        knockDown(r, false);
+        if (Math.abs(ds) < 140) showToast(`${r.name} 撞车了!`);
+        break;
       }
     }
   }
-}
 
-function updateSpawns(dt) {
-  game.spawnTimer -= dt;
-  game.obstacleTimer -= dt;
-  const enemyTarget = game.practice ? 4 : 7;
-
-  if (game.spawnTimer <= 0 && world.enemies.length < enemyTarget) {
-    spawnEnemy();
-    game.spawnTimer = randomBetween(1.0, 2.1);
+  // 互相挤开
+  for (let i = 0; i < rivals.length; i += 1) {
+    for (let j = i + 1; j < rivals.length; j += 1) {
+      const a = rivals[i];
+      const b = rivals[j];
+      if (Math.abs(a.s - b.s) < 2.4 && Math.abs(a.x - b.x) < 1.1) {
+        const push = Math.sign(a.x - b.x || 1) * 1.6 * dt;
+        a.x += push;
+        b.x -= push;
+      }
+    }
   }
 
-  if (game.obstacleTimer <= 0) {
-    spawnObstacle();
-    game.obstacleTimer = randomBetween(0.85, 1.65);
-  }
-}
-
-function spawnEnemy() {
-  const mesh = createBike(randomChoice([0xe84f59, 0x49a1ff, 0xb879ff, 0x66d27e, 0xff8d3d]));
-  const lane = randomChoice(LANES);
-  mesh.position.set(lane + randomBetween(-0.5, 0.5), 0, -WORLD_DEPTH - randomBetween(0, 28));
-  scene.add(mesh);
-  world.enemies.push({
-    mesh,
-    x: mesh.position.x,
-    z: mesh.position.z,
-    speed: randomBetween(game.speed * 0.76, game.speed * 1.16),
-    health: 55,
-    sway: randomBetween(0.5, 1.4),
-    aggression: randomBetween(0.5, 1.2),
-    attackTimer: randomBetween(0.6, 2.4),
-    knocked: false,
-    distance: Math.max(0, game.distance + randomBetween(80, 400)),
-  });
-}
-
-function spawnObstacle() {
-  const isCone = Math.random() > 0.35;
-  const mesh = isCone
-    ? new THREE.Mesh(new THREE.ConeGeometry(0.52, 1.35, 4), materials.obstacle)
-    : new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.8, 1.2), materials.barrier);
-  mesh.position.set(randomChoice(LANES) + randomBetween(-0.55, 0.55), isCone ? 0.68 : 0.4, -WORLD_DEPTH - randomBetween(0, 45));
-  mesh.rotation.y = randomBetween(-0.8, 0.8);
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  scene.add(mesh);
-  world.obstacles.push({ mesh, radius: isCone ? 0.75 : 0.95, hit: false });
-}
-
-function updateEnemies(dt) {
-  for (let i = world.enemies.length - 1; i >= 0; i -= 1) {
-    const enemy = world.enemies[i];
-    const relative = game.speed - enemy.speed;
-    enemy.z += relative * dt;
-    enemy.distance += enemy.speed * dt * 1.55;
-    enemy.attackTimer -= dt;
-
-    const gap = Math.abs(enemy.z - PLAYER_Z);
-    if (!enemy.knocked && gap < 16) {
-      const chase = Math.sign(player.x - enemy.x) * enemy.aggression * dt * 3.2;
-      enemy.x += chase + Math.sin(game.time * enemy.sway + enemy.z) * dt * 0.7;
+  // 渲染
+  for (const r of rivals) {
+    const ds = r.s - G.trackPos;
+    if (ds < -35 || ds > 320) {
+      r.mesh.visible = false;
+      continue;
+    }
+    r.mesh.visible = true;
+    const yaw = track.project(r.s, r.x, tmpVec);
+    r.mesh.position.copy(tmpVec);
+    if (r.state === 'down') {
+      r.mesh.rotation.set(0, -yaw, r.tipDir * 1.45);
+      r.mesh.position.y += 0.2;
     } else {
-      enemy.x += Math.sin(game.time * enemy.sway + enemy.z * 0.1) * dt * 0.8;
-    }
-
-    enemy.x = THREE.MathUtils.clamp(enemy.x, -ROAD_WIDTH / 2 + 1, ROAD_WIDTH / 2 - 1);
-    enemy.mesh.position.set(enemy.x, 0, enemy.z);
-    enemy.mesh.rotation.z = THREE.MathUtils.clamp((player.x - enemy.x) * 0.08, -0.35, 0.35);
-    enemy.mesh.rotation.y = -enemy.mesh.rotation.z * 0.28;
-    animateBike(enemy.mesh, dt, enemy.speed, enemy.knocked);
-
-    if (!enemy.knocked && gap < 2.2 && Math.abs(enemy.x - player.x) < 1.25) {
-      enemy.speed *= 0.94;
-      damagePlayer(16, '被对手挤撞');
-      enemy.x += Math.sign(enemy.x - player.x || 1) * 1.4;
-      burst(enemy.mesh.position, 0xffd84f, 8);
-    }
-
-    if (!enemy.knocked && enemy.attackTimer <= 0 && gap < 3.2 && Math.abs(enemy.x - player.x) < 2.3) {
-      enemy.attackTimer = randomBetween(1.5, 2.8);
-      damagePlayer(12, '被对手挥击');
-      swingArm(enemy.mesh, Math.sign(player.x - enemy.x));
-    }
-
-    if (enemy.health <= 0 && !enemy.knocked) {
-      enemy.knocked = true;
-      enemy.speed = game.speed * 0.28;
-      enemy.mesh.rotation.z = Math.sign(enemy.x - player.x || 1) * 1.15;
-      game.kos += 1;
-      showToast('击倒一名车手');
-      burst(enemy.mesh.position, 0xffcf40, 18);
-    }
-
-    if (enemy.z > PLAYER_Z + 45 || enemy.z < -WORLD_DEPTH - 65) {
-      scene.remove(enemy.mesh);
-      world.enemies.splice(i, 1);
+      const lean = THREE.MathUtils.clamp(-track.curvatureAt(r.s) * r.v * r.v * 0.05, -0.5, 0.5);
+      r.mesh.rotation.set(0, -yaw, lean);
+      r.mesh.position.y += Math.sin(G.time * 12 + r.seed) * 0.03;
+      animateBike(r.mesh, dt, r.v, G.time);
     }
   }
 
-  const ahead = world.enemies.filter((enemy) => enemy.distance > game.distance && !enemy.knocked).length;
-  game.rank = THREE.MathUtils.clamp(ahead + 1, 1, 8);
+  // 名次
+  let ahead = 0;
+  for (const r of rivals) {
+    if (r.finishTime !== null && G.finishTime !== null) {
+      if (r.finishTime < G.finishTime) ahead += 1;
+    } else if (r.s > G.trackPos) {
+      ahead += 1;
+    }
+  }
+  G.rank = ahead + 1;
 }
 
-function updateObstacles(dt) {
-  for (let i = world.obstacles.length - 1; i >= 0; i -= 1) {
-    const obstacle = world.obstacles[i];
-    obstacle.mesh.position.z += game.speed * dt;
-    obstacle.mesh.rotation.y += dt * 0.7;
-    const dz = Math.abs(obstacle.mesh.position.z - PLAYER_Z);
-    const dx = Math.abs(obstacle.mesh.position.x - player.x);
-
-    if (!obstacle.hit && dz < 1.7 && dx < obstacle.radius + 0.65) {
-      obstacle.hit = true;
-      game.speed = Math.max(15, game.speed - 17);
-      damagePlayer(18, '撞上路障');
-      obstacle.mesh.position.x += Math.sign(obstacle.mesh.position.x - player.x || 1) * 2.2;
-      obstacle.mesh.rotation.z = 1.2;
-      burst(obstacle.mesh.position, 0xf06c42, 12);
-    }
-
-    if (obstacle.mesh.position.z > PLAYER_Z + 35) {
-      scene.remove(obstacle.mesh);
-      world.obstacles.splice(i, 1);
-    }
+function knockDown(r, byPlayer) {
+  if (r.state === 'down') return;
+  r.state = 'down';
+  r.downT = rb(3.5, 6.5);
+  r.tipDir = Math.random() < 0.5 ? -1 : 1;
+  burst(r.mesh.position, 0xffcf40, 16);
+  sound.thud();
+  if (byPlayer) {
+    G.kos += 1;
+    showToast(`击倒 ${r.name}!`);
   }
 }
 
-function attack() {
-  if (game.attackCooldown > 0) return;
-  game.attackCooldown = 0.56;
-  swingArm(player.mesh, player.lateralVelocity <= 0 ? 1 : -1);
+// ---------------------------------------------------------------- 警察
 
-  let hit = false;
-  for (const enemy of world.enemies) {
-    const dx = enemy.x - player.x;
-    const dz = enemy.z - PLAYER_Z;
-    if (!enemy.knocked && Math.abs(dx) < 2.7 && Math.abs(dz) < 3.2) {
-      enemy.health -= 32;
-      enemy.speed = Math.max(12, enemy.speed - 9);
-      enemy.x += Math.sign(dx || 1) * 1.1;
-      burst(enemy.mesh.position, 0xf7f0a1, 14);
-      hit = true;
+function updateCop(dt) {
+  if (G.raceState !== 'racing' && G.raceState !== 'finished') return;
+
+  if (!copSpawned && G.cfg.cops > 0 && G.trackPos > track.length * 0.22) {
+    copSpawned = true;
+    const mesh = createBike({ color: 0xf2f4f7, isCop: true });
+    scene.add(mesh);
+    const label = document.createElement('div');
+    label.className = 'tag cop';
+    label.textContent = '警察';
+    dom.labels.appendChild(label);
+    cop = {
+      name: '警察',
+      mesh,
+      label,
+      s: G.trackPos - 180,
+      x: 0,
+      v: G.speed + 12,
+      topSpeed: BIKES[save.bike].maxSpeed * 1.05,
+      accel: 16,
+      stamina: 130,
+      weapon: 1,
+      state: 'ride',
+      downT: 0,
+      tipDir: 1,
+      attackT: 2,
+      seed: Math.random() * 10,
+    };
+    setWeapon(mesh, 1);
+    showToast('警察来了! 别被追上!');
+  }
+  if (!cop) return;
+
+  const ds = cop.s - G.trackPos;
+  if (ds < -700) {
+    scene.remove(cop.mesh);
+    cop.label.remove();
+    cop = null;
+    showToast('甩掉警察了!');
+    return;
+  }
+
+  if (cop.state === 'down') {
+    cop.downT -= dt;
+    cop.v = Math.max(0, cop.v - 20 * dt);
+    cop.s += cop.v * dt;
+    if (cop.downT <= 0) {
+      cop.state = 'ride';
+      cop.stamina = 130;
+    }
+  } else {
+    let top = cop.topSpeed;
+    const curv = Math.abs(track.curvatureAt(cop.s));
+    if (curv > 1e-4) top = Math.min(top, Math.sqrt(8.5 / curv));
+    // 玩家倒地时警察会减速停到旁边实施逮捕，而不是呼啸而过
+    if (G.playerMode !== 'ride' && G.raceState === 'racing') {
+      top = THREE.MathUtils.clamp((G.trackPos - 4 - cop.s) * 0.8, 0, top);
+    }
+    cop.v = approach(cop.v, top, (cop.v > top ? 40 : cop.accel) * dt);
+    cop.s += cop.v * dt;
+    cop.x = approach(cop.x, THREE.MathUtils.clamp(player.x, -7, 7), 3.5 * dt);
+
+    cop.attackT -= dt;
+    if (G.playerMode === 'ride' && cop.attackT <= 0 && Math.abs(ds) < 4.5 && Math.abs(cop.x - player.x) < 2.7) {
+      cop.attackT = rb(1.2, 2.2);
+      triggerSwing(cop.mesh, Math.sign(player.x - cop.x) || 1);
+      damagePlayer(14 + G.level, '警察用警棍打了你');
     }
   }
-  showToast(hit ? '命中' : '挥空');
-}
 
-function swingArm(mesh, direction) {
-  const arm = direction >= 0 ? mesh.userData.rightArm : mesh.userData.leftArm;
-  const club = mesh.userData.club;
-  if (arm) arm.userData.swing = 0.34 * direction;
-  if (club) club.userData.swing = 0.42 * direction;
-}
-
-function animateBike(mesh, dt, speed, knocked) {
-  const spin = speed * dt * 2.4;
-  for (const child of mesh.children) {
-    if (child.geometry?.type === 'CylinderGeometry' && child.geometry.parameters.radiusTop === 0.38) {
-      child.rotation.x -= spin;
-    }
-  }
-
-  const bounce = Math.sin(game.time * 14 + mesh.position.z) * 0.035;
-  mesh.position.y = knocked ? Math.max(0, mesh.position.y - dt * 0.7) : bounce;
-
-  for (const key of ['leftArm', 'rightArm']) {
-    const arm = mesh.userData[key];
-    if (!arm) continue;
-    const swing = arm.userData.swing || 0;
-    if (Math.abs(swing) > 0.01) {
-      arm.rotation.y = Math.sin((0.42 - Math.abs(swing)) * 18) * Math.sign(swing) * 1.2;
-      arm.userData.swing = approach(swing, 0, dt * 1.2);
+  if (ds < -35 || ds > 320) {
+    cop.mesh.visible = false;
+  } else {
+    cop.mesh.visible = true;
+    const yaw = track.project(cop.s, cop.x, tmpVec);
+    cop.mesh.position.copy(tmpVec);
+    if (cop.state === 'down') {
+      cop.mesh.rotation.set(0, -yaw, cop.tipDir * 1.45);
     } else {
-      arm.rotation.y = 0;
+      cop.mesh.rotation.set(0, -yaw, 0);
+      animateBike(cop.mesh, dt, cop.v, G.time);
     }
   }
+}
 
-  const club = mesh.userData.club;
-  if (club) {
-    const swing = club.userData.swing || 0;
-    club.rotation.y = swing === 0 ? 0 : Math.sin((0.48 - Math.abs(swing)) * 16) * Math.sign(swing) * 1.4;
-    club.userData.swing = approach(swing, 0, dt * 1.4);
+// ---------------------------------------------------------------- 交通
+
+function updateTraffic(dt) {
+  if (G.raceState !== 'racing' && G.raceState !== 'finished') return;
+
+  G.trafficT -= dt;
+  if (G.trafficT <= 0 && cars.length < 10) {
+    G.trafficT = G.cfg.trafficEvery * rb(0.7, 1.4);
+    const oncoming = Math.random() < 0.45;
+    const type = choice(['sedan', 'sedan', 'sedan', 'truck', 'truck', 'bus']);
+    const mesh = createCar(type);
+    scene.add(mesh);
+    const car = {
+      mesh,
+      dir: oncoming ? -1 : 1,
+      x: (oncoming ? -1 : 1) * choice([2.2, 5.6]) + rb(-0.4, 0.4),
+      v: oncoming ? rb(17, 26) : rb(15, 23),
+      s: G.trackPos + (oncoming ? rb(310, 380) : rb(240, 330)),
+      hw: mesh.userData.hw,
+      hl: mesh.userData.hl,
+      honked: false,
+    };
+    cars.push(car);
+  }
+
+  for (let i = cars.length - 1; i >= 0; i -= 1) {
+    const c = cars[i];
+    c.s += c.dir * c.v * dt;
+    const ds = c.s - G.trackPos;
+    if (ds < -60 || ds > 450) {
+      scene.remove(c.mesh);
+      cars.splice(i, 1);
+      continue;
+    }
+    if (!c.honked && c.dir < 0 && ds < 65 && ds > 0 && Math.abs(c.x - player.x) < 2.6 && G.playerMode === 'ride') {
+      c.honked = true;
+      sound.horn();
+    }
+    if (ds < -35 || ds > 320) {
+      c.mesh.visible = false;
+      continue;
+    }
+    c.mesh.visible = true;
+    const yaw = track.project(c.s, c.x, tmpVec);
+    c.mesh.position.copy(tmpVec);
+    c.mesh.rotation.set(0, -yaw + (c.dir < 0 ? Math.PI : 0), 0);
   }
 }
 
-function damagePlayer(amount, reason) {
-  if (game.hitFlash > 0) return;
-  game.health = Math.max(0, game.health - amount);
-  game.hitFlash = 0.38;
-  game.shake = 1;
-  showToast(reason);
+function checkCarCollisions() {
+  if (G.raceState !== 'racing') return;
+  for (const c of cars) {
+    const ds = c.s - G.trackPos;
+    const dx = c.x - player.x;
+    if (Math.abs(ds) > c.hl + 1.2 || Math.abs(dx) > c.hw + 0.8) continue;
+
+    if (Math.abs(dx) < c.hw + 0.35) {
+      if (c.dir < 0) {
+        G.bikeHP -= 32;
+        crashPlayer('迎面撞上汽车!');
+      } else if (G.speed > c.v + 10) {
+        G.bikeHP -= 22;
+        crashPlayer('追尾汽车!');
+      } else {
+        G.speed = Math.min(G.speed, c.v);
+        damagePlayer(6, '顶上前车');
+      }
+    } else {
+      // 剐蹭
+      player.x = c.x - Math.sign(dx || 1) * (c.hw + 1.0);
+      G.speed = Math.max(10, G.speed * 0.9);
+      damagePlayer(9, '剐蹭汽车');
+      burst(player.mesh.position, 0xffe080, 8);
+    }
+    return;
+  }
 }
+
+// ---------------------------------------------------------------- 路边物件
+
+function positionProps() {
+  for (const p of props) {
+    if (p.span > 0) {
+      while (p.s < G.trackPos - 30) p.s += p.span;
+    }
+    const ds = p.s - G.trackPos;
+    if (ds < -30 || ds > 320) {
+      p.mesh.visible = false;
+      continue;
+    }
+    p.mesh.visible = true;
+    const yaw = track.project(p.s, p.x, tmpVec);
+    p.mesh.position.copy(tmpVec);
+    p.mesh.rotation.y = -yaw;
+  }
+}
+
+function checkPropCollisions() {
+  if (G.playerMode !== 'ride' || G.raceState !== 'racing') return;
+  if (Math.abs(player.x) < HW - 1) return;
+  for (const p of props) {
+    if (Math.abs(p.x) > 13.8) continue;
+    if (Math.abs(p.s - G.trackPos) > 2) continue;
+    if (Math.abs(p.x - player.x) > p.radius + 0.7) continue;
+    if (p.solid) {
+      G.bikeHP -= 16;
+      crashPlayer(`撞上${p.label}!`);
+    } else {
+      G.speed *= 0.9;
+      burst(player.mesh.position, 0x4d9950, 6);
+    }
+    return;
+  }
+}
+
+function updateGates() {
+  for (const g of gates) {
+    const ds = g.s - G.trackPos;
+    if (ds < -30 || ds > 320) {
+      g.mesh.visible = false;
+      continue;
+    }
+    g.mesh.visible = true;
+    const yaw = track.project(g.s, 0, tmpVec);
+    g.mesh.position.copy(tmpVec);
+    g.mesh.rotation.y = -yaw;
+  }
+}
+
+// ---------------------------------------------------------------- 粒子
 
 function burst(position, color, count) {
   for (let i = 0; i < count; i += 1) {
     const mesh = new THREE.Mesh(
-      new THREE.BoxGeometry(0.12, 0.12, 0.12),
-      new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.35 }),
+      new THREE.BoxGeometry(0.13, 0.13, 0.13),
+      new THREE.MeshBasicMaterial({ color }),
     );
     mesh.position.copy(position);
-    mesh.position.y += randomBetween(0.8, 1.8);
+    mesh.position.y += rb(0.5, 1.6);
     scene.add(mesh);
-    world.particles.push({
+    particles.push({
       mesh,
-      life: randomBetween(0.35, 0.75),
-      velocity: new THREE.Vector3(randomBetween(-4, 4), randomBetween(2, 6), randomBetween(-4, 4)),
+      life: rb(0.3, 0.7),
+      velocity: new THREE.Vector3(rb(-5, 5), rb(2, 7), rb(-5, 5)),
     });
   }
 }
 
 function updateParticles(dt) {
-  for (let i = world.particles.length - 1; i >= 0; i -= 1) {
-    const particle = world.particles[i];
-    particle.life -= dt;
-    particle.velocity.y -= 9 * dt;
-    particle.mesh.position.addScaledVector(particle.velocity, dt);
-    particle.mesh.scale.setScalar(Math.max(0.05, particle.life));
-    if (particle.life <= 0) {
-      scene.remove(particle.mesh);
-      world.particles.splice(i, 1);
+  for (let i = particles.length - 1; i >= 0; i -= 1) {
+    const p = particles[i];
+    p.life -= dt;
+    p.velocity.y -= 10 * dt;
+    p.mesh.position.addScaledVector(p.velocity, dt);
+    p.mesh.scale.setScalar(Math.max(0.05, p.life * 1.6));
+    if (p.life <= 0) {
+      scene.remove(p.mesh);
+      particles.splice(i, 1);
     }
   }
 }
 
+// ---------------------------------------------------------------- 摄像机 / HUD
+
 function updateCamera(dt) {
-  const shakeX = game.shake > 0 ? randomBetween(-0.25, 0.25) * game.shake : 0;
-  const shakeY = game.shake > 0 ? randomBetween(-0.18, 0.18) * game.shake : 0;
-  const desired = tmpVec.set(player.x * 0.42 + shakeX, 7.5 + game.speed * 0.025 + shakeY, PLAYER_Z + 17 + game.speed * 0.05);
-  camera.position.lerp(desired, 1 - Math.pow(0.002, dt));
-  camera.lookAt(player.x * 0.55, 1.4, PLAYER_Z - 11 - game.speed * 0.12);
+  const isCrash = G.playerMode !== 'ride';
+  const shakeX = G.shake > 0 ? rb(-0.2, 0.2) * G.shake : 0;
+  const shakeY = G.shake > 0 ? rb(-0.14, 0.14) * G.shake : 0;
+
+  const behind = track.sampleAtD(-10.5, camSample);
+  tmpVec2.set(
+    player.x * 0.55 + behind.offset * 0.7 + shakeX,
+    4.9 + G.speed * 0.022 + shakeY,
+    PLAYER_Z + 10.5,
+  );
+  camera.position.lerp(tmpVec2, 1 - Math.pow(0.0015, dt));
+
+  if (isCrash) {
+    const rider = player.mesh.userData.rider;
+    camera.lookAt(rider.position.x, rider.position.y + 1, rider.position.z);
+  } else {
+    const ahead = track.sampleAtD(38, camSample);
+    camera.lookAt(
+      player.x * 0.5 + ahead.offset * 0.4,
+      1.1 + ahead.height * 0.4,
+      PLAYER_Z - 28,
+    );
+  }
+
+  const targetFov = isCrash ? 62 : THREE.MathUtils.clamp(62 + G.speed * 0.22, 62, 80);
+  G.fov = approach(G.fov, targetFov, 30 * dt);
+  camera.fov = G.fov;
+  camera.updateProjectionMatrix();
+
+  // 远山视差
+  skyline.position.x = approach(skyline.position.x, -track.curvatureAt(G.trackPos) * 9000, 18 * dt);
+  skyline.position.y = -track.slopeAt(G.trackPos) * 60;
 }
+
+const camSample = { offset: 0, yaw: 0, height: 0 };
 
 function updateHud() {
-  hud.speed.textContent = `${Math.round(game.speed * 4.2)} km/h`;
-  hud.rank.textContent = `${game.rank} / 8`;
-  hud.distance.textContent = `${Math.min(FINISH_DISTANCE, Math.floor(game.distance))} m`;
-  hud.kos.textContent = String(game.kos);
-  hud.state.textContent = game.practice ? '练习' : '比赛';
-  hud.health.style.width = `${game.health}%`;
-  hud.boost.style.width = `${game.boost}%`;
-}
+  dom.speed.textContent = String(Math.round(G.speed * 3.6));
+  dom.rank.textContent = String(G.rank);
+  dom.kos.textContent = String(G.kos);
+  const t = Math.max(0, G.time);
+  const m = Math.floor(t / 60);
+  const s = (t % 60).toFixed(1).padStart(4, '0');
+  dom.time.textContent = `${m}:${s}`;
+  dom.stamina.style.width = `${Math.max(0, G.stamina)}%`;
+  dom.bikehp.style.width = `${Math.max(0, G.bikeHP)}%`;
+  dom.weapon.textContent = WEAPON_NAMES[G.weapon];
 
-function checkGameEnd() {
-  if (game.health <= 0) {
-    endGame('撞毁出局', `最终距离 ${Math.floor(game.distance)} m，击倒 ${game.kos} 名车手。`);
-  } else if (!game.practice && game.distance >= FINISH_DISTANCE) {
-    const title = game.rank <= 3 ? '冲线成功' : '完成比赛';
-    endGame(title, `名次 ${game.rank} / 8，击倒 ${game.kos} 名车手。`);
+  for (const { dot, get } of progressDots) {
+    const pct = THREE.MathUtils.clamp(get() / track.length, 0, 1);
+    dot.style.top = `${(1 - pct) * 100}%`;
   }
 }
 
-function endGame(title, text) {
-  game.status = 'ended';
-  panelTitle.textContent = title;
-  panelText.textContent = text;
-  startButton.textContent = '再来一局';
-  demoButton.textContent = '练习模式';
-  panel.hidden = false;
+function updateLabels() {
+  const width = app.clientWidth;
+  const height = app.clientHeight;
+  const targets = [...rivals];
+  if (cop) targets.push(cop);
+  for (const t of targets) {
+    const ds = t.s - G.trackPos;
+    if (ds < -5 || ds > 130 || !t.mesh.visible) {
+      t.label.style.display = 'none';
+      continue;
+    }
+    tmpVec.copy(t.mesh.position);
+    tmpVec.y += 2.9;
+    tmpVec.project(camera);
+    if (tmpVec.z > 1) {
+      t.label.style.display = 'none';
+      continue;
+    }
+    t.label.style.display = 'block';
+    t.label.style.left = `${(tmpVec.x * 0.5 + 0.5) * width}px`;
+    t.label.style.top = `${(-tmpVec.y * 0.5 + 0.5) * height}px`;
+    t.label.style.opacity = String(THREE.MathUtils.clamp(1.3 - ds / 100, 0.15, 1));
+  }
 }
 
-function render() {
-  renderer.render(scene, camera);
+function clearLabels() {
+  for (const el of dom.labels.querySelectorAll('.tag')) el.style.display = 'none';
+}
+
+// ---------------------------------------------------------------- 结算
+
+function finishRace() {
+  const standings = computeStandings();
+  let title = '';
+  let extra = '';
+
+  if (G.raceState === 'finished') {
+    const rank = G.finalRank;
+    const prize = prizeFor(G.level, rank <= 3 ? rank : 0);
+    const koBonus = G.kos * 50;
+    save.money += prize + koBonus;
+    title = rank === 1 ? '🏆 夺冠!' : rank <= 3 ? `第 ${rank} 名` : `第 ${rank} 名 完赛`;
+    extra = `<p class="prize-line">奖金 <b>$${prize}</b>${koBonus ? ` + 击倒奖励 <b>$${koBonus}</b>` : ''}</p>`;
+    if (rank <= 3 && G.level === save.unlocked && save.unlocked < MAX_LEVEL) {
+      save.unlocked += 1;
+      extra += `<p class="prize-line unlock">🔓 解锁关卡 ${save.unlocked}!</p>`;
+    }
+  } else if (G.overReason === 'busted') {
+    const fine = Math.min(save.money, 200);
+    save.money -= fine;
+    title = '🚨 你被逮捕了';
+    extra = `<p class="prize-line bad">罚款 $${fine}，比赛作废。</p>`;
+  } else {
+    const repair = Math.min(save.money, 150);
+    save.money -= repair;
+    title = '💥 摩托报废';
+    extra = `<p class="prize-line bad">拖车 + 维修费 $${repair}，比赛作废。</p>`;
+  }
+  persist(save);
+
+  const rows = standings.map((entry, i) => `
+    <div class="result-row${entry.player ? ' me' : ''}">
+      <span class="pos">${i + 1}</span>
+      <span class="name">${entry.name}</span>
+      <span class="rtime">${entry.ft !== null ? formatTime(entry.ft) : '未完赛'}</span>
+    </div>
+  `).join('');
+
+  dom.resultsTitle.textContent = title;
+  dom.resultsBody.innerHTML = `${extra}<div class="result-table">${rows}</div>
+    <p class="prize-line">当前资金 <b>$${save.money}</b> · 击倒 ${G.kos} 人</p>`;
+  showScreen('results');
+}
+
+function computeStandings() {
+  const list = rivals.map((r) => ({
+    name: r.name,
+    ft: r.finishTime,
+    s: r.s,
+    player: false,
+  }));
+  list.push({ name: '你', ft: G.finishTime, s: G.trackPos, player: true });
+  list.sort((a, b) => {
+    if (a.ft !== null && b.ft !== null) return a.ft - b.ft;
+    if (a.ft !== null) return -1;
+    if (b.ft !== null) return 1;
+    return b.s - a.s;
+  });
+  return list;
+}
+
+function formatTime(t) {
+  const m = Math.floor(t / 60);
+  return `${m}:${(t % 60).toFixed(1).padStart(4, '0')}`;
+}
+
+// ---------------------------------------------------------------- 杂项
+
+function flashVignette() {
+  dom.vignette.classList.remove('hit');
+  void dom.vignette.offsetWidth;
+  dom.vignette.classList.add('hit');
+}
+
+let toastTimer = 0;
+function showToast(message) {
+  dom.toast.textContent = message;
+  dom.toast.classList.add('visible');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => dom.toast.classList.remove('visible'), 1100);
 }
 
 function resize() {
@@ -723,23 +1384,18 @@ function resize() {
   camera.updateProjectionMatrix();
 }
 
-let toastTimer = 0;
-function showToast(message) {
-  toast.textContent = message;
-  toast.classList.add('visible');
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toast.classList.remove('visible'), 720);
-}
-
 function approach(value, target, amount) {
   if (value < target) return Math.min(target, value + amount);
   return Math.max(target, value - amount);
 }
 
-function randomBetween(min, max) {
+function rb(min, max) {
   return min + Math.random() * (max - min);
 }
 
-function randomChoice(items) {
+function choice(items) {
   return items[Math.floor(Math.random() * items.length)];
 }
+
+// 调试钩子
+window.__rr = { G, player, get track() { return track; }, get rivals() { return rivals; }, get cop() { return cop; }, startRace, save };
