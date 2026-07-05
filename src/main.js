@@ -20,8 +20,10 @@ const app = document.querySelector('#app');
 app.innerHTML = `
   <div class="game-root">
     <canvas class="game-canvas" aria-label="暴力摩托 3D 游戏画面"></canvas>
+    <div class="speedlines" data-speedlines></div>
     <div class="vignette" data-vignette></div>
     <div class="labels" data-labels></div>
+    <div class="combo" data-combo hidden><b data-combo-n>0</b><small>连击</small><span class="combo-tag" data-combo-tag></span></div>
     <div class="hud" data-hud hidden>
       <div class="hud-rank"><span data-rank>8</span><small>/8</small></div>
       <div class="hud-topright">
@@ -32,9 +34,10 @@ app.innerHTML = `
       <div class="hud-bars">
         <div class="bar-row"><label>体力</label><div class="bar"><i data-stamina></i></div></div>
         <div class="bar-row"><label>车况</label><div class="bar"><i class="hp" data-bikehp></i></div></div>
+        <div class="bar-row"><label>氮气</label><div class="bar"><i class="nitro" data-nitro></i></div></div>
         <div class="bar-row weapon-row"><label>武器</label><b data-weapon>拳头</b></div>
       </div>
-      <div class="hud-speed"><span data-speed>0</span><small>km/h</small></div>
+      <div class="hud-speed"><span data-speed>0</span><small>km/h</small><em class="nitro-tag" data-nitrotag>NITRO!</em></div>
       <div class="hud-progress" data-progress></div>
     </div>
     <div class="toast" data-toast></div>
@@ -48,6 +51,7 @@ app.innerHTML = `
         <div><span class="key">W</span><span class="key">↑</span> 油门</div>
         <div><span class="key">S</span><span class="key">↓</span> 刹车</div>
         <div><span class="key">A</span><span class="key">D</span> 转向</div>
+        <div><span class="key">Shift</span> 氮气加速</div>
         <div><span class="key">Space</span> 挥拳 / 武器</div>
         <div><span class="key">X</span> 踢腿</div>
         <div><span class="key">P</span> 暂停 <span class="key">M</span> 静音</div>
@@ -56,7 +60,7 @@ app.innerHTML = `
         <button class="primary-button" data-start>开始比赛</button>
         <button class="secondary-button" data-garage-btn>车库</button>
       </div>
-      <p class="hint">打赢对手不加分，但很解气。摔车后跑回摩托继续跑 —— 小心别被警察逮住。</p>
+      <p class="hint">连续击倒对手攒 <b>连击</b> 与 <b>氮气</b>；按住 Shift 喷氮气反超。摔车后跑回摩托继续 —— 小心别被警察逮住。</p>
     </section>
     <section class="panel panel-garage" data-garage hidden>
       <h2 class="panel-title">车库</h2>
@@ -84,8 +88,12 @@ app.innerHTML = `
 
 const dom = {
   canvas: app.querySelector('.game-canvas'),
+  speedlines: app.querySelector('[data-speedlines]'),
   vignette: app.querySelector('[data-vignette]'),
   labels: app.querySelector('[data-labels]'),
+  combo: app.querySelector('[data-combo]'),
+  comboN: app.querySelector('[data-combo-n]'),
+  comboTag: app.querySelector('[data-combo-tag]'),
   hud: app.querySelector('[data-hud]'),
   rank: app.querySelector('[data-rank]'),
   time: app.querySelector('[data-time]'),
@@ -93,6 +101,8 @@ const dom = {
   kos: app.querySelector('[data-kos]'),
   stamina: app.querySelector('[data-stamina]'),
   bikehp: app.querySelector('[data-bikehp]'),
+  nitro: app.querySelector('[data-nitro]'),
+  nitrotag: app.querySelector('[data-nitrotag]'),
   weapon: app.querySelector('[data-weapon]'),
   speed: app.querySelector('[data-speed]'),
   progress: app.querySelector('[data-progress]'),
@@ -178,6 +188,13 @@ const G = {
   attackCd: 0,
   hitCd: 0,
   shake: 0,
+  nitro: 100,        // 氮气量 0~100
+  nitroActive: false,
+  nitroSound: 0,
+  combo: 0,          // 当前连击数
+  comboT: 0,         // 连击倒计时
+  comboBest: 0,
+  hitStop: 0,        // 顿帧计时
   trafficT: 5,
   finishTime: null,
   finalRank: 8,
@@ -200,14 +217,22 @@ const player = {
   x: 0,
   latV: 0,
   lean: 0,
-  mesh: createBike({ color: 0xffd84f }),
+  mesh: null,
   bikeS: 0,
   bikeX: 0,
   bikeV: 0,
   tip: 0,
 };
-player.mesh.visible = false;
-scene.add(player.mesh);
+
+// 根据当前选中的摩托重建玩家车模（颜色/外形随车库变化）
+function buildPlayerBike() {
+  const def = BIKES[save.bike];
+  if (player.mesh) scene.remove(player.mesh);
+  player.mesh = createBike({ color: def.color, style: def.style });
+  player.mesh.visible = false;
+  scene.add(player.mesh);
+}
+buildPlayerBike();
 
 // ---------------------------------------------------------------- 输入
 
@@ -268,10 +293,12 @@ function showScreen(name) {
 }
 
 function renderMenu() {
+  const best = save.best[String(G.level)];
   dom.menuStats.innerHTML = `
     <div class="stat-chip">资金 <b>$${save.money}</b></div>
     <div class="stat-chip">座驾 <b>${BIKES[save.bike].name}</b></div>
     <div class="stat-chip">已解锁 <b>关卡 ${save.unlocked}</b></div>
+    <div class="stat-chip">关卡 ${G.level} 最佳 <b>${best != null ? formatTime(best) : '—'}</b></div>
   `;
   let chips = '<span class="level-label">选择关卡</span>';
   for (let i = 1; i <= MAX_LEVEL; i += 1) {
@@ -300,10 +327,13 @@ function renderGarage() {
     const barWidth = (v, max) => Math.round((v / max) * 100);
     return `
       <div class="bike-card${active ? ' active' : ''}">
-        <div class="bike-head"><b>${bike.name}</b><span>${bike.desc}</span></div>
-        <div class="bike-stat"><label>极速</label><div class="bar"><i style="width:${barWidth(bike.maxSpeed, 70)}%"></i></div><span>${Math.round(bike.maxSpeed * 3.6)} km/h</span></div>
-        <div class="bike-stat"><label>加速</label><div class="bar"><i style="width:${barWidth(bike.accel, 24)}%"></i></div></div>
-        <div class="bike-stat"><label>操控</label><div class="bar"><i style="width:${barWidth(bike.handling, 16)}%"></i></div></div>
+        <div class="bike-head"><b>${bike.name}</b><i class="klass">${bike.klass}</i></div>
+        <p class="bike-desc">${bike.desc}</p>
+        <div class="bike-stat"><label>极速</label><div class="bar"><i style="width:${barWidth(bike.maxSpeed, 72)}%"></i></div><span>${Math.round(bike.maxSpeed * 3.6)}</span></div>
+        <div class="bike-stat"><label>加速</label><div class="bar"><i style="width:${barWidth(bike.accel, 26)}%"></i></div></div>
+        <div class="bike-stat"><label>操控</label><div class="bar"><i style="width:${barWidth(bike.handling, 15)}%"></i></div></div>
+        <div class="bike-stat"><label>氮气</label><div class="bar"><i class="nitro" style="width:${barWidth(bike.nitro, 1.6)}%"></i></div></div>
+        <div class="bike-stat"><label>越野</label><div class="bar"><i class="off" style="width:${barWidth(bike.offroad, 1)}%"></i></div></div>
         ${btn}
       </div>
     `;
@@ -340,6 +370,7 @@ function togglePause() {
 
 function startRace(level) {
   teardownRace();
+  buildPlayerBike();
   G.level = level;
   G.cfg = levelConfig(level);
   track = new Track(G.cfg.length, G.cfg.curviness, G.cfg.hilliness);
@@ -369,6 +400,13 @@ function startRace(level) {
     attackCd: 0,
     hitCd: 0,
     shake: 0,
+    nitro: 55,
+    nitroActive: false,
+    nitroSound: 0,
+    combo: 0,
+    comboT: 0,
+    comboBest: 0,
+    hitStop: 0,
     trafficT: 6,
     finishTime: null,
     rank: 8,
@@ -383,6 +421,9 @@ function startRace(level) {
   buildProgressDots();
   showScreen('race');
   dom.countdown.hidden = false;
+  dom.combo.hidden = true;
+  dom.speedlines.style.opacity = '0';
+  dom.nitrotag.classList.remove('on');
 }
 
 function teardownRace() {
@@ -406,7 +447,7 @@ function teardownRace() {
 
 function buildRivals() {
   const playerTop = BIKES[save.bike].maxSpeed;
-  const weapons = [2, 1, 1, 0, 0, 0, 0].sort(() => Math.random() - 0.5);
+  const weapons = [3, 2, 1, 1, 0, 0, 0].sort(() => Math.random() - 0.5);
   rivals = RIVAL_DEFS.map((def, i) => {
     const mesh = createBike({ color: def.color });
     scene.add(mesh);
@@ -524,7 +565,12 @@ function bootBackdrop() {
 }
 
 function loop() {
-  const dt = Math.min(clock.getDelta(), 0.033);
+  let dt = Math.min(clock.getDelta(), 0.033);
+  // 命中顿帧：击倒瞬间短暂放慢，强化打击感
+  if (G.hitStop > 0) {
+    G.hitStop = Math.max(0, G.hitStop - dt);
+    dt *= 0.28;
+  }
   if (G.screen === 'race' && !G.paused && G.raceState !== 'idle') update(dt);
   renderer.render(scene, camera);
   requestAnimationFrame(loop);
@@ -535,6 +581,12 @@ function update(dt) {
   G.attackCd = Math.max(0, G.attackCd - dt);
   G.hitCd = Math.max(0, G.hitCd - dt);
   G.shake = Math.max(0, G.shake - dt * 3);
+
+  // 连击窗口：一段时间没有新命中就断连
+  if (G.combo > 0) {
+    G.comboT -= dt;
+    if (G.comboT <= 0) G.combo = 0;
+  }
 
   if (G.countdownT > 0) updateCountdown(dt);
 
@@ -606,23 +658,40 @@ function updatePlayer(dt) {
   const throttle = canDrive && (input.has('KeyW') || input.has('ArrowUp'));
   const brake = canDrive && (input.has('KeyS') || input.has('ArrowDown'));
 
+  // 氮气加速：按住 Shift 且有氮气时突破极速
+  const wantNitro = G.raceState === 'racing' && (input.has('ShiftLeft') || input.has('ShiftRight')) && G.nitro > 0.5;
+  if (wantNitro && !G.nitroActive) sound.nitro();
+  G.nitroActive = wantNitro;
+  const topSpeed = bike.maxSpeed * (G.nitroActive ? 1.4 : 1);
+
   if (G.raceState === 'finished') {
     G.speed = approach(G.speed, 10, 10 * dt);
   } else if (brake) {
     G.speed = approach(G.speed, 0, 30 * dt);
-  } else if (throttle) {
-    const a = bike.accel * Math.max(0.25, 1 - (G.speed / bike.maxSpeed) * 0.6);
-    G.speed = approach(G.speed, bike.maxSpeed, a * dt);
+  } else if (throttle || G.nitroActive) {
+    const boost = G.nitroActive ? 28 : 0;
+    const a = (bike.accel + boost) * Math.max(0.25, 1 - (G.speed / topSpeed) * 0.6);
+    G.speed = approach(G.speed, topSpeed, a * dt);
   } else {
     G.speed = approach(G.speed, 0, 5 * dt);
   }
   // 坡度影响
   G.speed = Math.max(0, G.speed - track.slopeAt(G.trackPos) * 14 * dt);
 
+  // 氮气消耗与回充（击倒对手会额外充能，见 registerCombo）
+  if (G.nitroActive) {
+    G.nitro = Math.max(0, G.nitro - 30 * dt);
+    if (G.nitro <= 0) G.nitroActive = false;
+  } else {
+    const fast = G.speed > bike.maxSpeed * 0.72 ? 3.4 : 0;
+    G.nitro = Math.min(100, G.nitro + (2.4 + fast) * bike.nitro * dt);
+  }
+
   const onGrass = Math.abs(player.x) > HW + 0.3;
   if (onGrass) {
-    G.speed = approach(G.speed, Math.min(G.speed, 22), 22 * dt);
-    G.shake = Math.max(G.shake, 0.25);
+    const grassCap = 20 + bike.offroad * 26;
+    G.speed = approach(G.speed, Math.min(G.speed, grassCap), (24 - bike.offroad * 14) * dt);
+    G.shake = Math.max(G.shake, 0.25 * (1 - bike.offroad * 0.7));
   }
 
   const steer = (canDrive ? 1 : 0) * ((input.has('KeyD') || input.has('ArrowRight') ? 1 : 0) - (input.has('KeyA') || input.has('ArrowLeft') ? 1 : 0));
@@ -659,13 +728,25 @@ function damagePlayer(amount, cause) {
   }
 }
 
+function addCombo(amount = 1) {
+  G.combo += amount;
+  G.comboT = 2.6;
+  if (G.combo > G.comboBest) G.comboBest = G.combo;
+}
+
+// 连击倍率：连击越高，击倒奖金越丰厚
+function comboMult() {
+  return 1 + Math.min(G.combo, 20) * 0.1;
+}
+
 function playerAttack(kick) {
   if (G.screen !== 'race' || G.raceState !== 'racing' || G.playerMode !== 'ride') return;
   if (G.attackCd > 0) return;
   G.attackCd = kick ? 0.62 : 0.46;
 
-  const reach = kick ? 2.5 : [2.6, 3.1, 3.5][G.weapon];
-  const dmg = kick ? 15 : [22, 34, 45][G.weapon];
+  const wt = BIKES[save.bike].weight;
+  const reach = kick ? 2.5 : [2.6, 3.1, 3.5, 3.3][G.weapon];
+  const dmg = kick ? 15 : [22, 34, 45, 40][G.weapon];
   let hit = false;
 
   const targets = [...rivals];
@@ -677,9 +758,10 @@ function playerAttack(kick) {
     if (Math.abs(dx) < reach && ds > -2 && ds < 4.5) {
       hit = true;
       t.stamina -= dmg;
-      t.x += Math.sign(dx || 1) * (kick ? 3.0 : 1.5);
+      // 车越重击退越狠
+      t.x += Math.sign(dx || 1) * (kick ? 3.0 : 1.5) * wt;
       t.v = Math.max(6, t.v - (kick ? 3 : 1.5));
-      burst(t.mesh.position, 0xfff0a0, 10);
+      burst(t.mesh.position, 0xfff0a0, 12);
       if (!kick && t.weapon > G.weapon && Math.random() < 0.35) {
         G.weapon = t.weapon;
         t.weapon = 0;
@@ -689,6 +771,12 @@ function playerAttack(kick) {
       }
       if (t.stamina <= 0) knockDown(t, true);
     }
+  }
+
+  if (hit) {
+    addCombo(1);
+    G.hitStop = Math.max(G.hitStop, 0.05);
+    G.shake = Math.max(G.shake, 0.5);
   }
 
   if (kick) triggerKick(player.mesh);
@@ -703,6 +791,8 @@ function crashPlayer(cause) {
   if (G.playerMode !== 'ride') return;
   sound.crash();
   G.shake = 1.5;
+  G.combo = 0;
+  G.nitroActive = false;
   showToast(cause);
 
   const rider = player.mesh.userData.rider;
@@ -878,8 +968,8 @@ function updateRivals(dt) {
       && Math.abs(ds) < 4.5 && Math.abs(r.x - player.x) < 2.7) {
       r.attackT = rb(1.3, 2.6);
       triggerSwing(r.mesh, Math.sign(player.x - r.x) || 1);
-      const verb = r.weapon === 2 ? '用链条抽了你' : r.weapon === 1 ? '用铁棍打了你' : '揍了你';
-      damagePlayer(7 + r.weapon * 6 + G.level, `${r.name} ${verb}`);
+      const verbs = ['揍了你', '用铁棍打了你', '用链条抽了你', '抡球棒砸了你'];
+      damagePlayer(7 + r.weapon * 6 + G.level, `${r.name} ${verbs[r.weapon]}`);
     }
 
     // 车身碰撞玩家
@@ -950,11 +1040,17 @@ function knockDown(r, byPlayer) {
   r.state = 'down';
   r.downT = rb(3.5, 6.5);
   r.tipDir = Math.random() < 0.5 ? -1 : 1;
-  burst(r.mesh.position, 0xffcf40, 16);
+  burst(r.mesh.position, 0xffcf40, 22);
   sound.thud();
   if (byPlayer) {
     G.kos += 1;
-    showToast(`击倒 ${r.name}!`);
+    addCombo(1);
+    // 击倒回充氮气：连击越高充得越多
+    G.nitro = Math.min(100, G.nitro + 22 + G.combo * 1.5);
+    G.hitStop = Math.max(G.hitStop, 0.1);
+    G.shake = Math.max(G.shake, 1.0);
+    sound.crash();
+    showToast(G.combo >= 3 ? `击倒 ${r.name}!  ${G.combo} 连击 🔥` : `击倒 ${r.name}!`);
   }
 }
 
@@ -1234,8 +1330,8 @@ function updateCamera(dt) {
     );
   }
 
-  const targetFov = isCrash ? 62 : THREE.MathUtils.clamp(62 + G.speed * 0.22, 62, 80);
-  G.fov = approach(G.fov, targetFov, 30 * dt);
+  const targetFov = isCrash ? 62 : THREE.MathUtils.clamp(62 + G.speed * 0.22 + (G.nitroActive ? 9 : 0), 62, 92);
+  G.fov = approach(G.fov, targetFov, (G.nitroActive ? 55 : 30) * dt);
   camera.fov = G.fov;
   camera.updateProjectionMatrix();
 
@@ -1256,7 +1352,32 @@ function updateHud() {
   dom.time.textContent = `${m}:${s}`;
   dom.stamina.style.width = `${Math.max(0, G.stamina)}%`;
   dom.bikehp.style.width = `${Math.max(0, G.bikeHP)}%`;
+  dom.nitro.style.width = `${Math.max(0, G.nitro)}%`;
+  dom.nitro.classList.toggle('active', G.nitroActive);
+  dom.nitrotag.classList.toggle('on', G.nitroActive);
   dom.weapon.textContent = WEAPON_NAMES[G.weapon];
+
+  // 连击显示
+  if (G.combo >= 2) {
+    dom.combo.hidden = false;
+    dom.comboN.textContent = String(G.combo);
+    dom.comboTag.textContent = G.combo >= 8 ? 'UNREAL!' : G.combo >= 5 ? '狂暴!' : '';
+    dom.combo.classList.toggle('hot', G.combo >= 5);
+    if (G._lastCombo !== G.combo) {
+      G._lastCombo = G.combo;
+      dom.combo.classList.remove('pop');
+      void dom.combo.offsetWidth;
+      dom.combo.classList.add('pop');
+    }
+  } else {
+    dom.combo.hidden = true;
+    G._lastCombo = 0;
+  }
+
+  // 加速线：速度越高越明显，氮气时最强
+  const spd = G.speed / BIKES[save.bike].maxSpeed;
+  const sl = THREE.MathUtils.clamp((spd - 0.55) / 0.6, 0, 1) * (G.nitroActive ? 1 : 0.55);
+  dom.speedlines.style.opacity = sl.toFixed(2);
 
   for (const { dot, get } of progressDots) {
     const pct = THREE.MathUtils.clamp(get() / track.length, 0, 1);
@@ -1303,10 +1424,20 @@ function finishRace() {
   if (G.raceState === 'finished') {
     const rank = G.finalRank;
     const prize = prizeFor(G.level, rank <= 3 ? rank : 0);
-    const koBonus = G.kos * 50;
+    const koBonus = Math.round(G.kos * 50 * (1 + G.comboBest * 0.08));
     save.money += prize + koBonus;
+    const stars = rank === 1 ? 3 : rank <= 3 ? 2 : 1;
     title = rank === 1 ? '🏆 夺冠!' : rank <= 3 ? `第 ${rank} 名` : `第 ${rank} 名 完赛`;
-    extra = `<p class="prize-line">奖金 <b>$${prize}</b>${koBonus ? ` + 击倒奖励 <b>$${koBonus}</b>` : ''}</p>`;
+    extra = `<div class="stars">${'★'.repeat(stars)}<span class="dim">${'★'.repeat(3 - stars)}</span></div>`;
+    extra += `<p class="prize-line">奖金 <b>$${prize}</b>${koBonus ? ` + 击倒 <b>$${koBonus}</b>` : ''}</p>`;
+    const key = String(G.level);
+    const prev = save.best[key];
+    if (G.finishTime != null && (prev == null || G.finishTime < prev)) {
+      save.best[key] = G.finishTime;
+      extra += `<p class="prize-line unlock">⏱ 新纪录 ${formatTime(G.finishTime)}!</p>`;
+    } else if (prev != null) {
+      extra += `<p class="prize-line">本关最佳 ${formatTime(prev)}</p>`;
+    }
     if (rank <= 3 && G.level === save.unlocked && save.unlocked < MAX_LEVEL) {
       save.unlocked += 1;
       extra += `<p class="prize-line unlock">🔓 解锁关卡 ${save.unlocked}!</p>`;
@@ -1334,7 +1465,7 @@ function finishRace() {
 
   dom.resultsTitle.textContent = title;
   dom.resultsBody.innerHTML = `${extra}<div class="result-table">${rows}</div>
-    <p class="prize-line">当前资金 <b>$${save.money}</b> · 击倒 ${G.kos} 人</p>`;
+    <p class="prize-line">当前资金 <b>$${save.money}</b> · 击倒 ${G.kos} 人 · 最高 ${G.comboBest} 连击</p>`;
   showScreen('results');
 }
 

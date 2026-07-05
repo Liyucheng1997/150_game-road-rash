@@ -120,6 +120,27 @@ export class Sound {
   swish() { this.noiseHit(1500, 0.1, 0.14); }
   punch() { this.noiseHit(280, 0.1, 0.5); }
   thud() { this.noiseHit(120, 0.22, 0.55); }
+  nitro() {
+    // 氮气喷发：上扫的噪声 + 短促升调
+    if (!this.ctx || !this.noiseBuffer) return;
+    const t = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(400, t);
+    filter.frequency.exponentialRampToValueAtTime(2600, t + 0.4);
+    filter.Q.value = 1.2;
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.28, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.master);
+    src.start(t);
+    src.stop(t + 0.5);
+    this.blip(300, 0.35, 'sawtooth', 0.12);
+  }
   crash() {
     this.noiseHit(180, 0.55, 0.75);
     this.blip(65, 0.4, 'sawtooth', 0.25);

@@ -30,9 +30,10 @@ function darken(hex, f = 0.55) {
   return c;
 }
 
-export function createBike({ color, isCop = false }) {
+export function createBike({ color, isCop = false, style = 'naked' }) {
   const group = new THREE.Group();
   const bodyMat = new THREE.MeshLambertMaterial({ color: isCop ? 0xf2f4f7 : color });
+  const accentMat = new THREE.MeshLambertMaterial({ color: isCop ? 0x1b2f5e : darken(color, 0.72) });
   const jacketMat = new THREE.MeshLambertMaterial({ color: isCop ? 0x1b2f5e : darken(color) });
   const helmetMat = new THREE.MeshLambertMaterial({ color: isCop ? 0xf2f4f7 : color });
 
@@ -66,6 +67,47 @@ export function createBike({ color, isCop = false }) {
   const exhaustL = box(0.12, 0.12, 0.95, M.chrome, -0.3, 0.55, 0.5);
   const exhaustR = box(0.12, 0.12, 0.95, M.chrome, 0.3, 0.55, 0.5);
   group.add(frame, tank, seat, forkL, forkR, bar, headlight, exhaustL, exhaustR);
+
+  // 按车型追加辨识度外形（不改动骑手骨架，保证动画兼容）
+  if (!isCop) {
+    if (style === 'sport' || style === 'super') {
+      // 竞速/超摩：低伏整流罩 + 尾翼 + 风挡
+      const fairing = box(0.62, 0.5, 0.9, bodyMat, 0, 0.95, -0.95);
+      fairing.rotation.x = 0.22;
+      fairing.castShadow = true;
+      const screen = box(0.4, 0.28, 0.06, M.glass, 0, 1.32, -1.02);
+      screen.rotation.x = 0.5;
+      const cowl = box(0.42, 0.34, 0.5, bodyMat, 0, 1.28, 0.72);
+      cowl.rotation.x = -0.18;
+      group.add(fairing, screen, cowl);
+      if (style === 'super') {
+        for (const s of [-1, 1]) {
+          const wing = box(0.34, 0.06, 0.3, accentMat, s * 0.44, 1.06, -0.9);
+          group.add(wing);
+        }
+        exhaustL.material = exhaustR.material = M.darkMetal;
+      }
+    } else if (style === 'cruiser') {
+      // 巡航/机车：高把手 + 大后挡泥 + 侧箱，坐姿更靠后
+      bar.position.set(0, 1.62, -0.72);
+      const riser = box(0.08, 0.36, 0.08, M.darkMetal, 0, 1.46, -0.76);
+      const rearFender = box(0.62, 0.4, 0.9, bodyMat, 0, 0.95, 0.85);
+      rearFender.castShadow = true;
+      for (const s of [-1, 1]) {
+        const bag = box(0.16, 0.44, 0.6, M.seat, s * 0.42, 0.72, 0.55);
+        group.add(bag);
+      }
+      const bigTank = box(0.62, 0.4, 0.9, bodyMat, 0, 1.16, -0.3);
+      group.add(riser, rearFender, bigTank);
+    } else if (style === 'dirt') {
+      // 越野：高前挡泥板 + 号码牌 + 拉高的悬挂姿态
+      const fender = box(0.5, 0.1, 0.7, bodyMat, 0, 1.16, -1.16);
+      fender.rotation.x = -0.35;
+      const plate = box(0.44, 0.4, 0.08, new THREE.MeshLambertMaterial({ color: 0xf2f2f0 }), 0, 1.3, -1.12);
+      plate.rotation.x = 0.35;
+      group.add(fender, plate);
+    }
+  }
 
   if (isCop) {
     const lightR = box(0.16, 0.14, 0.16, M.copRed, -0.13, 1.5, 0.55);
@@ -117,13 +159,17 @@ export function createBike({ color, isCop = false }) {
     legPivots[side === -1 ? 'legL' : 'legR'] = pivot;
   }
 
-  // 武器挂在右手：0 无 / 1 铁棍 / 2 链条
+  // 武器挂在右手：0 无 / 1 铁棍 / 2 链条 / 3 球棒
   const club = box(0.08, 0.08, 0.85, M.club, 0, -0.5, -0.75);
   club.visible = false;
   const chain = box(0.05, 0.05, 1.1, M.chain, 0, -0.48, -0.85);
   chain.rotation.x = 0.15;
   chain.visible = false;
-  armPivots.armR.add(club, chain);
+  const bat = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.09, 0.95, 8), M.wood);
+  bat.rotation.x = Math.PI / 2;
+  bat.position.set(0, -0.5, -0.8);
+  bat.visible = false;
+  armPivots.armR.add(club, chain, bat);
 
   group.add(rider);
   group.userData.rider = rider;
@@ -131,7 +177,7 @@ export function createBike({ color, isCop = false }) {
   group.userData.armR = armPivots.armR;
   group.userData.legL = legPivots.legL;
   group.userData.legR = legPivots.legR;
-  group.userData.weapons = [null, club, chain];
+  group.userData.weapons = [null, club, chain, bat];
   group.userData.wheelSpins = wheelSpins;
   group.userData.riderHome = { pos: rider.position.clone(), rot: rider.rotation.clone() };
   return group;
@@ -140,8 +186,9 @@ export function createBike({ color, isCop = false }) {
 export function setWeapon(group, w) {
   const weapons = group.userData.weapons;
   if (!weapons) return;
-  if (weapons[1]) weapons[1].visible = w === 1;
-  if (weapons[2]) weapons[2].visible = w === 2;
+  for (let i = 1; i < weapons.length; i += 1) {
+    if (weapons[i]) weapons[i].visible = w === i;
+  }
 }
 
 export function triggerSwing(group, side) {
