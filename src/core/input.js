@@ -8,6 +8,7 @@ const KEYMAP = {
   nitro: ['ShiftLeft', 'ShiftRight'],
   attack: ['Space', 'KeyJ'],
   kick: ['KeyX', 'KeyK'],
+  rage: ['KeyQ', 'KeyF'],
 };
 
 export class Input {
@@ -15,7 +16,7 @@ export class Input {
     this.keys = new Set();
     this.pressed = new Set();
     this.released = new Set();
-    this.touch = { left: false, right: false, up: false, down: false, nitro: false, attack: false, kick: false };
+    this.touch = { left: false, right: false, up: false, down: false, nitro: false, attack: false, kick: false, rage: false };
     this.touchPrev = { ...this.touch };
     this.padPrev = {};
     this.listeners = [];
@@ -48,7 +49,7 @@ export class Input {
   poll() {
     const s = {
       steer: 0, throttle: 0, brake: 0, nitro: false,
-      attackHeld: false, attackDown: false, attackUp: false, kickDown: false,
+      attackHeld: false, attackDown: false, attackUp: false, kickDown: false, kickHeld: false, rageDown: false,
       pauseDown: false, cameraDown: false,
     };
     const up = this.any('up') || this.touch.up;
@@ -62,6 +63,9 @@ export class Input {
     s.attackUp = this.any('attack', this.released) || (!this.touch.attack && this.touchPrev.attack);
     s.kickDown = this.any('kick', this.pressed) || (this.touch.kick && !this.touchPrev.kick);
 
+    s.kickHeld = this.any('kick') || this.touch.kick;
+    s.rageDown = this.any('rage', this.pressed) || (this.touch.rage && !this.touchPrev.rage);
+
     // 手柄
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
     for (const pad of pads) {
@@ -74,16 +78,18 @@ export class Input {
       if (b(15)) s.steer = 1;
       s.throttle = Math.max(s.throttle, v(7), b(0) ? 1 : 0);
       s.brake = Math.max(s.brake, v(6), b(13) ? 1 : 0);
-      s.nitro = s.nitro || b(5) || b(4);
+      s.nitro = s.nitro || b(5);
       const prev = this.padPrev;
       const atk = b(2);
       s.attackHeld = s.attackHeld || atk;
       if (atk && !prev.atk) s.attackDown = true;
       if (!atk && prev.atk) s.attackUp = true;
       if (b(1) && !prev.kick) s.kickDown = true;
+      s.kickHeld = s.kickHeld || b(1);
+      if (b(4) && !prev.rage) s.rageDown = true;
       if (b(9) && !prev.start) s.pauseDown = true;
       if (b(3) && !prev.cam) s.cameraDown = true;
-      this.padPrev = { atk, kick: b(1), start: b(9), cam: b(3) };
+      this.padPrev = { atk, kick: b(1), start: b(9), cam: b(3), rage: b(4) };
       break;
     }
     this.pressed.clear();

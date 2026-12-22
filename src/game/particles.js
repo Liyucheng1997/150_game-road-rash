@@ -142,7 +142,7 @@ export class Particles {
   sparks(p, n = 14, dir = 0, speed = 9) {
     for (let i = 0; i < n; i += 1) {
       C.setRGB(3, 2.2 - Math.random(), 0.6);
-      this.glow.spawn(p.x, p.y, p.z, (Math.random() - 0.5) * speed + dir * speed * 0.6, Math.random() * speed * 0.7, (Math.random() - 0.3) * speed, C, 0.12 + Math.random() * 0.1, 0.25 + Math.random() * 0.35, { gravity: 18, world: true, grow: 0.2 });
+      this.glow.spawn(p.x, p.y, p.z, (Math.random() - 0.5) * speed + dir * speed * 0.6, Math.random() * speed * 0.7, (Math.random() - 0.3) * speed, C, 0.045 + Math.random() * 0.05, 0.25 + Math.random() * 0.4, { gravity: 18, world: true, grow: 0.2 });
     }
   }
 
@@ -152,10 +152,10 @@ export class Particles {
       const a = Math.random() * Math.PI * 2;
       const b = Math.random() * 2 - 1;
       const s = 4 + Math.random() * 6;
-      this.glow.spawn(p.x, p.y, p.z, Math.cos(a) * s, b * s, Math.sin(a) * s, C, 0.18 + Math.random() * 0.12, 0.18 + Math.random() * 0.2, { drag: 4 });
+      this.glow.spawn(p.x, p.y, p.z, Math.cos(a) * s, b * s, Math.sin(a) * s, C, 0.06 + Math.random() * 0.07, 0.2 + Math.random() * 0.25, { drag: 3, gravity: 9 });
     }
     C.setRGB(3, 3, 2.6);
-    this.glow.spawn(p.x, p.y, p.z, 0, 0, 0, C, 2.2, 0.12, { grow: 0.1 });
+    this.glow.spawn(p.x, p.y, p.z, 0, 0, 0, C, 0.7, 0.09, { grow: 0.1 });
   }
 
   electric(p) {
@@ -188,7 +188,7 @@ export class Particles {
 
   flame(p, vz, color = null) {
     if (color) C.set(color); else C.setRGB(0.6 + Math.random() * 0.5, 1.4, 3.4);
-    this.glow.spawn(p.x + (Math.random() - 0.5) * 0.06, p.y + (Math.random() - 0.5) * 0.06, p.z, (Math.random() - 0.5) * 0.6, (Math.random() - 0.3) * 0.6, vz, C, 0.28, 0.14 + Math.random() * 0.08, { grow: 0.1 });
+    this.glow.spawn(p.x + (Math.random() - 0.5) * 0.06, p.y + (Math.random() - 0.5) * 0.06, p.z, (Math.random() - 0.5) * 0.6, (Math.random() - 0.3) * 0.6, vz * 1.6, C, 0.07 + Math.random() * 0.05, 0.12 + Math.random() * 0.1, { grow: 0.2 });
   }
 
   explosion(p) {
@@ -199,6 +199,22 @@ export class Particles {
       this.glow.spawn(p.x, p.y + 0.6, p.z, Math.cos(a) * s, Math.random() * 7, Math.sin(a) * s, C, 0.6 + Math.random() * 0.5, 0.4 + Math.random() * 0.4, { drag: 2.5, world: true, grow: 2 });
     }
     this.smoke(p, 14, 0.25);
+  }
+
+  // 雪崩/沙暴先头：迎面扑来的碎屑
+  rush(p, color, vz) {
+    C.set(color);
+    this.soft.spawn(p.x, p.y, p.z, (Math.random() - 0.5) * 6, Math.random() * 3, -Math.max(8, vz), C, 0.7 + Math.random() * 1.4, 0.7 + Math.random() * 0.5, { world: true, grow: 3, drag: 0.8, alpha: 0.5, gravity: 1 });
+  }
+
+  fire(p) {
+    C.setRGB(4, 1.3 + Math.random(), 0.25);
+    this.glow.spawn(p.x, p.y, p.z, (Math.random() - 0.5) * 1.2, 1.5 + Math.random() * 2, 1, C, 0.3 + Math.random() * 0.3, 0.3 + Math.random() * 0.25, { world: true, grow: 0.3, drag: 1 });
+  }
+
+  ring(p, color, r = 4) {
+    C.set(color).multiplyScalar(3);
+    for (let i = 0; i < 48; i += 1) { const a = (i / 48) * Math.PI * 2; this.glow.spawn(p.x, p.y + 0.4, p.z, Math.cos(a) * r * 4, Math.random() * 0.8, Math.sin(a) * r * 4, C, 0.12, 0.26 + Math.random() * 0.08, { grow: 0.5, drag: 1 }); }
   }
 
   splash(p) {

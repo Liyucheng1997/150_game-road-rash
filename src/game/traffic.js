@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createVehicle, disposeVehicle, createAnimal, createPickup } from '../models/vehicles.js';
+import { createVehicle, setCarNight, disposeVehicle, createAnimal, createPickup } from '../models/vehicles.js';
 import { rb, choice, clamp } from '../core/util.js';
 import { EDGE, D_MAX } from '../world/track.js';
 
@@ -9,7 +9,7 @@ const TYPES = {
   country: ['sedan', 'sedan', 'hatch', 'pickup', 'pickup', 'truck', 'van', 'bus'],
   coast: ['sedan', 'sports', 'hatch', 'van', 'pickup', 'bus', 'sports'],
   desert: ['pickup', 'pickup', 'truck', 'truck', 'sedan', 'van'],
-  city: ['sedan', 'sedan', 'hatch', 'hatch', 'sports', 'van', 'bus', 'bus', 'truck'],
+  city: ['sedan', 'taxi', 'taxi', 'hatch', 'sports', 'van', 'bus', 'bus', 'truck'],
   alpine: ['sedan', 'hatch', 'van', 'pickup', 'truck', 'bus'],
 };
 
@@ -18,6 +18,7 @@ const tmp = new THREE.Vector3();
 export class Traffic {
   constructor(race) {
     this.race = race;
+    setCarNight(!!race.def.theme.night);
     this.cars = [];
     this.animals = [];
     this.pickups = [];
@@ -32,7 +33,7 @@ export class Traffic {
     const player = race.player;
     const oncoming = opts.dir ? opts.dir < 0 : Math.random() < 0.46;
     const type = opts.type || choice(this.types);
-    const mesh = createVehicle(type);
+    const mesh = createVehicle(type, opts.color ?? null);
     race.scene.add(mesh);
     const lane = oncoming ? choice([-2, -6]) : choice([2, 6]);
     const car = {
@@ -44,9 +45,11 @@ export class Traffic {
       s: opts.s ?? player.s + (oncoming ? rb(330, 400) : rb(260, 360)),
       hw: mesh.userData.hw,
       hl: mesh.userData.hl,
+      block: opts.block || 0,
       honked: false, passed: false, brake: 0, police: type === 'police',
     };
     car.v0 = car.v;
+    if (car.block) { car.lane = car.x; car.police = false; car.hw = 2.05; car.hl = 1.15; car.passed = true; }
     this.cars.push(car);
     return car;
   }
@@ -81,7 +84,7 @@ export class Traffic {
       // 跟车：同车道前方有车则减速
       let want = c.v0;
       for (const o of this.cars) {
-        if (o === c || o.dir !== c.dir || Math.abs(o.x - c.x) > 2.2) continue;
+        if (c.vip || o === c || o.dir !== c.dir || Math.abs(o.x - c.x) > 2.2) continue;
         const gap = (o.s - c.s) * c.dir;
         if (gap > 0 && gap < 18 + c.hl + o.hl) want = Math.min(want, o.v * 0.9);
       }
@@ -91,7 +94,7 @@ export class Traffic {
       c.s += c.dir * c.v * dt;
       c.x += clamp(c.lane - c.x, -1.5 * dt, 1.5 * dt);
       const ds = c.s - ps;
-      if (ds < -80 || ds > D_MAX + 80) {
+      if (!c.vip && (ds < -80 || ds > D_MAX + 80)) {
         race.scene.remove(c.mesh);
         disposeVehicle(c.mesh);
         this.cars.splice(i, 1);
@@ -154,7 +157,7 @@ export class Traffic {
       ud.inner.rotation.y += dt * 2.4;
       ud.inner.position.y = 1.1 + Math.sin(race.time * 3 + p.s) * 0.15;
       ud.halo.scale.setScalar(1 + Math.sin(race.time * 6) * 0.08);
-      if (player.riding && Math.abs(ds) < 1.8 && Math.abs(p.x - player.x) < 1.3) {
+      if (player.riding && Math.abs(ds) < 1.8 + race.mods.magnet && Math.abs(p.x - player.x) < 1.3 + race.mods.magnet) {
         p.taken = true;
         race.onPickup(p);
       }
@@ -182,8 +185,9 @@ export class Traffic {
     const m = c.mesh;
     m.position.copy(tmp);
     const slope = race.track.slopeAt(c.s);
-    m.rotation.set(Math.atan(slope) * c.dir, -yaw + (c.dir < 0 ? Math.PI : 0) - (c.lane - c.x) * 0.03 * c.dir, 0);
+    m.rotation.set(Math.atan(slope) * c.dir, -yaw + (c.dir < 0 ? Math.PI : 0) - (c.lane - c.x) * 0.03 * c.dir + c.block, 0);
     const tail = m.userData.tail;
+    if (m.userData.paint) m.userData.paint.userData.brake.value = c.brake ? 1 : 0;
     tail.color.setRGB(c.brake ? 4.5 : 1.6, c.brake ? 0.2 : 0.08, 0.06);
     if (m.userData.copLights) {
       const ph = Math.floor(race.time * 7) % 2;
@@ -208,7 +212,7 @@ export class Traffic {
 
   spawnPickup(s) {
     const r = Math.random();
-    const type = r < 0.45 ? 'nitro' : r < 0.78 ? 'cash' : 'repair';
+    const type = r < 0.42 ? 'nitro' : r < 0.68 ? 'cash' : r < 0.86 ? 'repair' : 'arms';
     const mesh = createPickup(type);
     this.race.scene.add(mesh);
     this.pickups.push({ mesh, s, x: choice([-6, -2, 2, 6]) + rb(-0.5, 0.5), type, taken: false });

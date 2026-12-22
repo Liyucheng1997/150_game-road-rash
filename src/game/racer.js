@@ -20,6 +20,7 @@ export class Racer {
       stamina: 100, maxStamina: 100, hp: 100, maxHp: 100, weapon: 0,
       mode: 'ride', crash: null, stun: 0, attackCd: 0, pending: null, windup: 0, windSide: 1, windTarget: null,
       lastHitBy: null, lastHitT: -99, finishTime: null, nitro: false, braking: false,
+      flip: 0, roll: 0, flipV: 0, rollV: 0, animMul: 1, dashT: 0,
       draft: 0, offroad: false, scrape: 0, wobble: 0, launch: 0, grudge: 0,
     }, opts);
     this.model = opts.model;
@@ -81,6 +82,7 @@ export class Racer {
     this.s += this.v * dt;
 
     this.vertical(dt, track);
+    if (this.isPlayer) this.tricks(dt, ctl);
     this.barriers(dt, race);
 
     const c = track.curvatureAt(this.s);
@@ -91,6 +93,7 @@ export class Racer {
   // 腾空判定：弹道轨迹高于路面即离地
   vertical(dt, track) {
     const ground = track.elevationAt(this.s);
+    this.gy = ground;
     if (this.air) {
       this.vy -= GRAVITY * dt;
       this.y += this.vy * dt;
@@ -114,6 +117,29 @@ export class Racer {
         // 用后向坡度：坡顶处保留上冲速度，路面下落时才能腾空
         this.vy = ((ground - track.elevationAt(this.s - 2.5)) / 2.5) * this.v;
       }
+    }
+  }
+
+  // 空中特技：按住刹车后空翻，按住踢腿横滚；松手后自动回正到最近的整圈
+  tricks(dt, ctl) {
+    const TAU = Math.PI * 2;
+    if (this.air) {
+      // 只有真正飞起来才触发，小颠簸里刹车不会误翻
+      const up = this.airT > 0.12 && (this.y - this.gy > 0.7 || Math.abs(this.flip) + Math.abs(this.roll) > 0.5) && !this.auto;
+      const f = up && ctl.brake > 0.1 ? 1 : 0;
+      const r = up && ctl.kickHeld ? (ctl.steer < -0.1 ? -1 : 1) : 0;
+      this.flipV = damp(this.flipV, f * 7.6, 14, dt);
+      this.rollV = damp(this.rollV, r * 8.4, 14, dt);
+      this.flip += this.flipV * dt;
+      this.roll += this.rollV * dt;
+      if (!f) this.flip = damp(this.flip, Math.round(this.flip / TAU + 0.12) * TAU, 7, dt);
+      if (!r) this.roll = damp(this.roll, Math.round(this.roll / TAU) * TAU, 7, dt);
+    }
+    if (this.landed) {
+      const err = Math.max(Math.abs(this.flip - Math.round(this.flip / TAU) * TAU), Math.abs(this.roll - Math.round(this.roll / TAU) * TAU));
+      this.landed.turns = Math.abs(Math.round(this.flip / TAU)) + Math.abs(Math.round(this.roll / TAU));
+      this.landed.err = err;
+      this.flip = 0; this.roll = 0; this.flipV = 0; this.rollV = 0;
     }
   }
 
@@ -152,6 +178,7 @@ export class Racer {
       rot: new THREE.Euler(0, 0, 0, 'YXZ'),
     };
     this.air = false;
+    this.flip = 0; this.roll = 0; this.flipV = 0; this.rollV = 0; this.tele = null;
     this.v = 0;
     this.latV = 0;
     this.pending = null;
@@ -279,11 +306,20 @@ export class Racer {
       const bounce = this.offroad && !this.air ? Math.sin(time * 31 + this.s) * 0.05 : 0;
       m.position.y += Math.max(0, bounce);
       m.rotation.set(this.pitch, -yaw - this.latV * 0.012, -this.lean);
-      this.model.animate(dt, this.v, time, { nitro: this.nitro, brake: this.braking });
+      if (this.flip || this.roll) {
+        // 绕车身重心翻转
+        tmp2.set(0, 0.8, 0).applyQuaternion(m.quaternion);
+        m.position.add(tmp2);
+        qa.setFromEuler(ea.set(this.flip, 0, -this.roll, 'XYZ'));
+        m.quaternion.multiply(qa);
+        m.position.sub(tmp2.set(0, 0.8, 0).applyQuaternion(m.quaternion));
+      }
+      this.model.setLod(Math.abs(this.s - track.view.s) > 38 ? 1 : 0);
+      this.model.animate(dt, this.v, time, { nitro: this.nitro, brake: this.braking, steer: this.steer * 0.6 + this.lean * 0.5, load: this.air ? 0.6 : 0 });
       if (this.rider) {
         this.rider.anim.windup = this.windup;
         this.rider.anim.windSide = this.windSide;
-        this.model.updateRider(dt, this.lean * 1.2, { tuckBoost: this.nitro ? 0.15 : 0 });
+        this.model.updateRider(dt * this.animMul, this.lean * 1.2, { tuckBoost: this.nitro ? 0.15 : 0, speed: this.v, stand: this.air ? 1 : 0 });
       }
     } else {
       const c = this.crash;

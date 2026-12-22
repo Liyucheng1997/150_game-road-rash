@@ -1,139 +1,15 @@
 import * as THREE from 'three';
-import { MAT, paint, sideExtrude, cylBetween, bake, mesh, tailGlow } from './materials.js';
+import { MAT, paint, cylBetween, mesh } from './materials.js';
 import { canvasTexture } from './parts.js';
 
 // 交通车辆、动物、道具与起终点拱门。车辆原点在地面中心，-z 为车头。
 
-const CAR_COLORS = [0xd8dade, 0xb0232a, 0x2758b8, 0x2f8b4c, 0xe0a82a, 0x6a7078, 0x7a3fa8, 0x1b1d22, 0xf2f2f0, 0x3b9bc4];
-
-function wheel(r, w, x, z) {
-  const g = new THREE.Group();
-  const t = new THREE.Mesh(new THREE.CylinderGeometry(r, r, w, 18), MAT.tire);
-  t.rotation.z = Math.PI / 2;
-  const rim = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.62, r * 0.62, w + 0.02, 14), MAT.steel);
-  rim.rotation.z = Math.PI / 2;
-  const hub = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.2, r * 0.2, w + 0.04, 8), MAT.darkMetal);
-  hub.rotation.z = Math.PI / 2;
-  g.add(t, rim, hub);
-  g.position.set(x, r, z);
-  return g;
-}
-
-function lights(g, hw, hl, yF, yR, tail, glowHead = MAT.headGlow) {
-  for (const s of [-1, 1]) {
-    g.add(mesh(new THREE.BoxGeometry(0.34, 0.14, 0.06), glowHead, s * hw * 0.68, yF, -hl - 0.01));
-    g.add(mesh(new THREE.BoxGeometry(0.3, 0.14, 0.06), tail, s * hw * 0.7, yR, hl + 0.01));
-  }
-  g.add(mesh(new THREE.BoxGeometry(0.42, 0.13, 0.03), MAT.plate, 0, yR - 0.15, hl + 0.03));
-}
-
-const BUILD = {
-  sedan(g, body, tail) {
-    g.add(new THREE.Mesh(sideExtrude([[-2.25, 0.32], [-2.32, 0.68], [-2.1, 0.86], [-0.95, 0.96], [1.35, 0.98], [2.22, 0.9], [2.3, 0.62], [2.25, 0.32]], 1.82, 0.08), body));
-    g.add(new THREE.Mesh(sideExtrude([[-0.98, 0.9], [-0.35, 1.42], [0.85, 1.44], [1.5, 0.94]], 1.64, 0.05, false), MAT.carGlass));
-    g.add(new THREE.Mesh(sideExtrude([[-0.28, 1.4], [0.82, 1.42], [0.84, 1.49], [-0.26, 1.47]], 1.66, 0.03, false), body));
-    for (const s of [-1, 1]) g.add(cylBetween([s * 0.8, 0.95, 0.3], [s * 0.8, 1.44, 0.25], 0.04, 0.04, 6, body));
-    g.add(mesh(new THREE.BoxGeometry(1.9, 0.18, 0.12), MAT.rubberTrim, 0, 0.42, -2.3));
-    g.add(mesh(new THREE.BoxGeometry(1.9, 0.18, 0.12), MAT.rubberTrim, 0, 0.42, 2.3));
-    g.add(mesh(new THREE.BoxGeometry(0.9, 0.16, 0.04), MAT.darkMetal, 0, 0.66, -2.32));
-    for (const z of [-1.45, 1.45]) for (const x of [-0.86, 0.86]) g.add(wheel(0.36, 0.26, x, z));
-    lights(g, 0.92, 2.3, 0.72, 0.76, tail);
-    return { hw: 0.95, hl: 2.3 };
-  },
-  hatch(g, body, tail) {
-    g.add(new THREE.Mesh(sideExtrude([[-1.9, 0.32], [-1.96, 0.68], [-1.75, 0.86], [-0.8, 0.98], [1.8, 1.0], [1.95, 0.7], [1.9, 0.32]], 1.72, 0.08), body));
-    g.add(new THREE.Mesh(sideExtrude([[-0.84, 0.92], [-0.25, 1.45], [1.55, 1.46], [1.82, 0.98]], 1.56, 0.05, false), MAT.carGlass));
-    g.add(new THREE.Mesh(sideExtrude([[-0.2, 1.43], [1.55, 1.44], [1.56, 1.51], [-0.18, 1.5]], 1.58, 0.03, false), body));
-    for (const z of [-1.2, 1.2]) for (const x of [-0.82, 0.82]) g.add(wheel(0.33, 0.24, x, z));
-    lights(g, 0.86, 1.95, 0.72, 0.82, tail);
-    return { hw: 0.9, hl: 1.95 };
-  },
-  sports(g, body, tail) {
-    g.add(new THREE.Mesh(sideExtrude([[-2.3, 0.3], [-2.36, 0.52], [-2.0, 0.66], [-0.6, 0.8], [1.6, 0.86], [2.3, 0.78], [2.34, 0.48], [2.28, 0.3]], 1.9, 0.1), body));
-    g.add(new THREE.Mesh(sideExtrude([[-0.7, 0.76], [0.0, 1.14], [0.9, 1.12], [1.6, 0.82]], 1.5, 0.06), MAT.carGlass));
-    g.add(new THREE.Mesh(sideExtrude([[1.8, 0.86], [2.25, 0.96], [2.3, 1.0], [2.2, 0.84]], 1.7, 0.02, false), MAT.carbon));
-    for (const z of [-1.4, 1.5]) for (const x of [-0.88, 0.88]) g.add(wheel(0.35, 0.3, x, z));
-    lights(g, 0.95, 2.35, 0.58, 0.72, tail);
-    return { hw: 0.98, hl: 2.35 };
-  },
-  pickup(g, body, tail) {
-    g.add(new THREE.Mesh(sideExtrude([[-2.6, 0.45], [-2.65, 0.95], [-2.4, 1.15], [-1.1, 1.2], [-1.1, 1.0], [2.65, 1.0], [2.65, 0.45]], 1.92, 0.07, false), body));
-    g.add(new THREE.Mesh(sideExtrude([[-1.15, 1.18], [-0.75, 1.8], [0.3, 1.82], [0.4, 1.18]], 1.8, 0.05, false), body));
-    g.add(new THREE.Mesh(sideExtrude([[-1.02, 1.22], [-0.7, 1.7], [0.22, 1.72], [0.3, 1.22]], 1.84, 0.02, false), MAT.carGlass));
-    for (const s of [-1, 1]) g.add(mesh(new THREE.BoxGeometry(0.08, 0.45, 2.2), body, s * 0.92, 1.2, 1.5));
-    g.add(mesh(new THREE.BoxGeometry(1.9, 0.45, 0.08), body, 0, 1.2, 2.6));
-    g.add(mesh(new THREE.BoxGeometry(2.0, 0.22, 0.14), MAT.chrome, 0, 0.55, -2.68));
-    for (const z of [-1.7, 1.7]) for (const x of [-0.9, 0.9]) g.add(wheel(0.42, 0.3, x, z));
-    lights(g, 0.95, 2.66, 0.9, 0.9, tail);
-    return { hw: 1.0, hl: 2.65 };
-  },
-  van(g, body, tail) {
-    g.add(new THREE.Mesh(sideExtrude([[-2.5, 0.4], [-2.55, 1.0], [-2.1, 1.3], [-1.6, 2.2], [2.45, 2.25], [2.5, 0.4]], 1.96, 0.08, false), body));
-    g.add(new THREE.Mesh(sideExtrude([[-2.2, 1.28], [-1.62, 2.1], [-1.1, 2.1], [-1.1, 1.3]], 2.0, 0.02, false), MAT.carGlass));
-    for (const z of [-1.7, 1.7]) for (const x of [-0.9, 0.9]) g.add(wheel(0.38, 0.28, x, z));
-    lights(g, 0.95, 2.52, 0.9, 1.1, tail);
-    return { hw: 1.02, hl: 2.5 };
-  },
-  truck(g, body, tail) {
-    const cargo = paint(0xc9ccd2, { metal: 0.3, rough: 0.5 });
-    g.add(new THREE.Mesh(sideExtrude([[-3.9, 0.55], [-3.95, 1.4], [-3.7, 2.6], [-2.2, 2.7], [-2.2, 0.55]], 2.3, 0.08, false), body));
-    g.add(new THREE.Mesh(sideExtrude([[-3.72, 1.55], [-3.55, 2.4], [-2.6, 2.45], [-2.6, 1.55]], 2.34, 0.02, false), MAT.carGlass));
-    g.add(mesh(new THREE.BoxGeometry(2.4, 2.9, 5.6), cargo, 0, 2.05, 0.95));
-    g.add(mesh(new THREE.BoxGeometry(2.42, 0.5, 5.62), body, 0, 0.9, 0.95));
-    g.add(mesh(new THREE.BoxGeometry(2.2, 0.5, 0.2), MAT.chrome, 0, 0.8, -3.98));
-    for (const s of [-1, 1]) g.add(cylBetween([s * 1.0, 1.4, -2.3], [s * 1.0, 3.1, -2.3], 0.08, 0.08, 8, MAT.chrome));
-    for (const z of [-3.1, 1.4, 2.6]) for (const x of [-1.0, 1.0]) g.add(wheel(0.48, 0.36, x, z));
-    lights(g, 1.1, 3.95, 1.0, 1.0, tail);
-    g.children.forEach((c) => { if (c.position.z > 3.5 && c.material === tail) c.position.z = 3.76; });
-    return { hw: 1.2, hl: 3.9 };
-  },
-  bus(g, body, tail) {
-    const yellow = paint(0xe8a92c, { metal: 0.25, rough: 0.45 });
-    g.add(new THREE.Mesh(sideExtrude([[-4.6, 0.45], [-4.65, 2.9], [-4.4, 3.1], [4.5, 3.1], [4.6, 2.9], [4.6, 0.45]], 2.4, 0.1, false), yellow));
-    g.add(new THREE.Mesh(sideExtrude([[-4.5, 1.6], [-4.5, 2.7], [4.3, 2.7], [4.3, 1.6]], 2.44, 0.01, false), MAT.carGlass));
-    g.add(new THREE.Mesh(sideExtrude([[-4.6, 0.7], [-4.6, 0.95], [4.6, 0.95], [4.6, 0.7]], 2.45, 0.01, false), MAT.darkMetal));
-    for (const z of [-3.2, 3.0]) for (const x of [-1.05, 1.05]) g.add(wheel(0.5, 0.36, x, z));
-    lights(g, 1.1, 4.62, 1.0, 1.1, tail);
-    return { hw: 1.25, hl: 4.6 };
-  },
-  police(g, body, tail) {
-    const white = paint(0xf4f5f7);
-    const r = BUILD.sedan(g, body, tail);
-    g.add(new THREE.Mesh(sideExtrude([[-1.5, 0.55], [-1.5, 0.92], [1.2, 0.95], [1.2, 0.55]], 1.84, 0.01, false), white));
-    g.add(mesh(new THREE.BoxGeometry(1.2, 0.14, 0.34), MAT.black, 0, 1.56, 0.2));
-    return r;
-  },
-};
-
-export function createVehicle(type, colorHex = null) {
-  const g = new THREE.Group();
-  g.rotation.order = 'YXZ';
-  const color = type === 'police' ? 0x16181c : colorHex ?? CAR_COLORS[Math.floor(Math.random() * CAR_COLORS.length)];
-  const body = paint(color);
-  const tail = tailGlow();
-  const static_ = new THREE.Group();
-  const dims = BUILD[type](static_, body, tail);
-  bake(static_);
-  g.add(static_);
-  g.userData = { ...dims, tail, type };
-  if (type === 'police') {
-    const red = new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 0.3, 0.2) });
-    const blue = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.3, 0.8, 5) });
-    const off = new THREE.MeshStandardMaterial({ color: 0x333a44 });
-    g.userData.copLights = [];
-    for (const [x, m] of [[-0.35, red], [0.35, blue]]) {
-      const l = mesh(new THREE.BoxGeometry(0.46, 0.14, 0.3), m, x, 1.68, 0.2);
-      g.add(l);
-      g.userData.copLights.push({ m: l, on: m, off });
-    }
-  }
-  g.traverse((o) => { if (o.isMesh && !o.material.isMeshBasicMaterial) o.castShadow = true; });
-  return g;
-}
+export { createVehicle, setCarNight } from './cars.js';
 
 export function disposeVehicle(g) {
   g.traverse((o) => { if (o.isMesh) o.geometry.dispose(); });
   if (g.userData.tail) g.userData.tail.dispose();
+  if (g.userData.paint) g.userData.paint.dispose();
 }
 
 // ---------------------------------------------------------------- 动物
@@ -206,6 +82,7 @@ export const PICKUPS = {
   nitro: { label: '氮气罐', color: 0x2fb6ff },
   repair: { label: '维修扳手', color: 0x3fdc6a },
   cash: { label: '现金', color: 0xffd23d },
+  arms: { label: '武器箱', color: 0xff5a30 },
 };
 
 let cashMat = null;
@@ -216,7 +93,15 @@ export function createPickup(type) {
   g.add(inner);
   const glowCol = new THREE.Color(PICKUPS[type].color).multiplyScalar(2.2);
   const glow = new THREE.MeshBasicMaterial({ color: glowCol, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false });
-  if (type === 'nitro') {
+  if (type === 'arms') {
+    inner.add(mesh(new THREE.BoxGeometry(0.72, 0.42, 0.46), MAT.wood, 0, 0, 0));
+    for (const x of [-0.3, 0.3]) inner.add(mesh(new THREE.BoxGeometry(0.07, 0.45, 0.49), MAT.darkMetal, x, 0, 0));
+    const bt = mesh(new THREE.CylinderGeometry(0.045, 0.028, 0.95, 12), MAT.wood, 0.02, 0.3, 0);
+    bt.rotation.z = 0.9;
+    const pp = mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.95, 10), MAT.steel, -0.02, 0.3, 0.04);
+    pp.rotation.z = -0.9;
+    inner.add(bt, pp);
+  } else if (type === 'nitro') {
     const body = paint(0x1e8ee0);
     inner.add(mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.8, 16), body, 0, 0, 0));
     inner.add(mesh(new THREE.SphereGeometry(0.22, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), body, 0, 0.4, 0));

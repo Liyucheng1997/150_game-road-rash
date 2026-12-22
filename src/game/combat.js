@@ -69,7 +69,10 @@ export function updateAttack(race, a, dt) {
       if (o !== a && inRange(o) && !(o.kind === 'cop' && a.kind === 'cop')) { t = o; break; }
     }
   }
-  if (!t) return;
+  if (!t) {
+    if (a.isPlayer && race.mission) race.mission.hitVehicle(a, w.dmg * (p.heavy ? 1.65 * race.mods.heavy : 1) * race.mods.dmg * (race.rageT > 0 ? 1.6 : 1), p.side, p.heavy);
+    return;
+  }
   resolveHit(race, a, t, p, w);
 }
 
@@ -78,10 +81,14 @@ function resolveHit(race, a, t, p, w) {
   const behind = t.s - a.s > 1.2;
   let dmg = w.dmg * (p.heavy ? 1.65 : 1) * (behind ? 1.2 : 1);
   const countered = !p.kick && t.windup > 0.05;
-  if (countered) dmg *= 1.3;
+  const md = race.mods;
+  if (countered) dmg *= a.isPlayer ? md.counter : 1.3;
+  if (a.isPlayer) dmg *= md.dmg * (p.heavy ? md.heavy : 1) * (p.kick ? md.kick : 1) * (race.rageT > 0 ? 1.7 : 1);
+  if (t.isPlayer && race.rageT > 0) dmg *= 0.35;
+  if (a.isBoss) dmg *= 1.25;
   if (a.kind !== 'player' && t.isPlayer) dmg *= race.difficultyMul;
   const grit = t.grit || 1;
-  const knock = (w.knock * (p.heavy ? 1.5 : 1) * (a.stats.weight || 1)) / (t.stats.weight || 1);
+  const knock = (w.knock * (p.heavy ? 1.5 : 1) * (a.stats.weight || 1)) / (t.stats.weight || 1) * (a.isPlayer && p.kick ? Math.sqrt(md.kick) : 1);
   t.stamina -= dmg / grit;
   t.latV += p.side * knock * 3.2;
   t.x += p.side * knock * 0.35;
@@ -90,14 +97,16 @@ function resolveHit(race, a, t, p, w) {
   t.windup = 0;
   t.lastHitBy = a;
   t.lastHitT = race.time;
-  if (t.rider) t.rider.hurt();
-  if (!p.kick && w.stun) t.stun = w.stun;
+  if (t.rider) t.rider.hurt(p.side);
+  if (t.isPlayer && md.thorns) { a.stamina -= md.thorns; a.lastHitBy = t; a.lastHitT = race.time; if (a.stamina <= 0) race.knockDown(a, t, '被倒刺扎翻'); }
+  if (a.isPlayer && md.shock && Math.random() < md.shock) { t.stun = Math.max(t.stun, t.isBoss ? 0.6 : 1.3); race.particles.electric(t.mesh.position); }
+  if (!p.kick && w.stun) t.stun = t.isBoss || t.isPlayer ? w.stun * 0.45 : w.stun;
   if (!t.isPlayer) t.grudge = (t.grudge || 0) + (a.isPlayer ? 1 : 0);
 
   // 反击夺械：对手蓄力时被你打中，或拳头打持械者有几率抢到
   let stole = false;
   if (!p.kick && t.weapon > 0 && t.weapon !== 5 && (a.weapon === 0 || a.weapon < t.weapon)) {
-    const chance = countered ? 1 : a.weapon === 0 ? 0.3 : 0.12;
+    const chance = countered ? 1 : (a.weapon === 0 ? 0.3 : 0.12) + (a.isPlayer ? md.steal : 0);
     if (Math.random() < chance) {
       a.weapon = t.weapon;
       t.weapon = 0;
@@ -130,11 +139,12 @@ export function aiWindup(race, a, target, dt) {
     return;
   }
   a.windup += dt;
-  const hold = 0.42 - (a.skill || 0.5) * 0.12;
+  const hold = (0.42 - (a.skill || 0.5) * 0.12) * (a.bigHit ? 1.9 : 1);
   if (a.windup >= hold) {
     a.windup = 0;
     const kick = Math.random() < 0.18 && Math.abs(target.x - a.x) < KICK.reach;
-    startAttack(race, a, kick, Math.random() < 0.15 * (a.aggr || 0.5), a.windSide);
+    startAttack(race, a, kick && !a.bigHit, a.bigHit || Math.random() < 0.15 * (a.aggr || 0.5), a.windSide);
+    a.bigHit = false;
   }
 }
 

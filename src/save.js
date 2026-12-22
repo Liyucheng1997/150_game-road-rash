@@ -6,10 +6,11 @@ const OLD_KEY = 'roadrash3d-save-v2';
 export const DEFAULT_SETTINGS = {
   music: 0.55,
   sfx: 0.85,
-  quality: 'high', // high | medium | low
+  quality: null,   // high | medium | low，首次运行按显卡自动选择
   camera: 0,       // 0 追尾 / 1 远景 / 2 车手视角
   names: true,
   shake: true,
+  kocam: true,     // 击倒特写
 };
 
 function freshSave() {
@@ -28,6 +29,10 @@ function freshSave() {
     grudges: {},             // { rivalName: 仇恨值 } —— 被你揍过的人会记仇
     lastLevel: 1,
     lastTheme: 0,
+    story: { at: 0, stars: {}, seen: false, finale: null }, // 进度 / 每关星数 / 是否看过序章 / 结局选择
+    skills: {}, sp: 0,       // 技能等级 / 技能点
+    arms: [0], arm: 0,       // 已解锁武器 / 出战武器
+    endless: { best: 0, cash: 0 },
   };
 }
 
@@ -66,6 +71,12 @@ export function loadSave() {
       if (data.stats) for (const k of Object.keys(save.stats)) save.stats[k] = num(data.stats[k]);
       if (data.ach) for (const a of ACHIEVEMENTS) if (data.ach[a.id]) save.ach[a.id] = true;
       if (data.grudges) for (const k of Object.keys(data.grudges)) save.grudges[k] = num(data.grudges[k]);
+      if (data.story && typeof data.story === 'object') save.story = { at: num(data.story.at), stars: { ...(data.story.stars || {}) }, seen: !!data.story.seen, finale: data.story.finale || null };
+      if (data.skills && typeof data.skills === 'object') for (const k of Object.keys(data.skills)) save.skills[k] = clampLvl(data.skills[k]);
+      save.sp = Math.max(0, num(data.sp));
+      if (Array.isArray(data.arms)) save.arms = [...new Set([0, ...data.arms.map(Number).filter((n) => n > 0 && n < 9)])];
+      save.arm = save.arms.includes(num(data.arm)) ? num(data.arm) : 0;
+      if (data.endless) save.endless = { best: num(data.endless.best), cash: num(data.endless.cash) };
       save.lastLevel = Math.min(save.maxLevel, Math.max(1, num(data.lastLevel, 1)));
       save.lastTheme = Math.min(THEMES.length - 1, Math.max(0, num(data.lastTheme)));
       return save;

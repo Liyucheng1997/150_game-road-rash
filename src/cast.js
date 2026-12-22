@@ -1,0 +1,29 @@
+// 人物造型表：比赛车手与剧情角色共用。gear 头盔类型，face 五官，style 服装款式，build 体型。
+// 服装 style：0 皮夹克 / 1 连体赛车服 / 2 牛仔马甲露臂 / 3 警服 / 4 越野服
+
+export const LOOKS = {
+  NATASHA: { build: 'fem', style: 1, gear: 'open', pattern: 2, emblem: 'KESTREL', sub: '沈鸢', ink: '#e8284a', face: { fem: 1, skin: 0xe0b090, hair: 'long', hairColor: 0x7a1420, lip: 0xb01838, eye: 0x4f7a4a, glasses: 'dark', jaw: 0.92, nose: 0.86, brow: 0.8, smile: -1 }, c: { jacket: 0x151517, stripe: 0xb0122e, helmet: 0x18181b, helmetStripe: 0xb0122e, pants: 0x151517 } },
+  SLATER: { style: 0, gear: 'full', pattern: 0, visor: 0x3a5a86, emblem: '老莱', sub: 'LUCK & LUGNUTS', face: { skin: 0xd0a07c, hair: 'slick', hairColor: 0x5a4028, stubble: 0.7, jaw: 1.02, eye: 0x4a6a90, smile: 2 }, c: { jacket: 0x23395a, stripe: 0x9fd0ff, helmet: 0x2f7fe0, helmetStripe: 0xf2f2f0, pants: 0x20242c } },
+  BIFF: { build: 'heavy', style: 2, gear: 'half', pattern: 3, goggles: true, visor: 0xc07a20, emblem: '铁墩', sub: 'BONE BREAKER', face: { skin: 0xc98a68, beard: 'full', hairColor: 0x8a4418, fat: 1, jaw: 1.18, nose: 1.3, brow: 1.4 }, c: { jacket: 0x3a4a66, stripe: 0xff8d3d, helmet: 0x2a2a2c, helmetStripe: 0xff8d3d, pants: 0x2a3040 } },
+  VIPER: { style: 0, gear: 'full', pattern: 4, spikes: true, visor: 0xa8d020, emblem: '青鳞', sub: 'RATTLESNAKES', ink: '#a8ff3c', face: { skin: 0xc9a184, hair: 'mohawk', hairColor: 0x4fae2c, scar: 1, jaw: 0.95, nose: 1.05, brow: 1.2, eye: 0x9ab020, stubble: 0.6, earring: 1, smile: 3 }, c: { jacket: 0x16211a, stripe: 0x66d27e, helmet: 0x3f9a4c, helmetStripe: 0xd8f04a, pants: 0x15181a } },
+  IKIRA: { build: 'fem', style: 1, gear: 'full', pattern: 3, visor: 0x7a40c0, emblem: '刃', sub: '霜见', ink: '#d8b0ff', face: { fem: 1, skin: 0xe6bd9c, hair: 'tied', hairColor: 0x0d0c10, lip: 0xa04a50, jaw: 0.9, nose: 0.82, brow: 0.8, eye: 0x2a1c14 }, c: { jacket: 0x1b1a22, stripe: 0xb879ff, helmet: 0x19181f, helmetStripe: 0xb879ff, pants: 0x1b1a22 } },
+  'RUDE BOY': { style: 2, gear: 'none', emblem: '刺头', sub: 'NO RULES', face: { skin: 0x8a5a3c, hair: 'mohawk', hairColor: 0x20c4b4, glasses: 'gold', stubble: 0.4, jaw: 1.02, earring: 1, smile: 4 }, c: { jacket: 0x26282e, stripe: 0x3dd6c8, helmet: 0x3dd6c8, helmetStripe: 0x111111, pants: 0x4a3a30 } },
+  KAIA: { build: 'fem', style: 4, gear: 'mx', pattern: 2, visor: 0xd8602c, face: { fem: 1, skin: 0xb98058, hair: 'tied', hairColor: 0x2a1810, jaw: 0.95, eye: 0x5a3a20 }, c: { jacket: 0xd9525e, stripe: 0xf4f0e6, helmet: 0xf2efe6, helmetStripe: 0xd9525e, pants: 0xd9525e } },
+  AXEL: { build: 'heavy', style: 2, gear: 'half', horns: true, pattern: 3, emblem: '白胡子', sub: 'OLD ROAD MC', face: { skin: 0xd29a7a, beard: 'viking', hair: 'long', hairColor: 0xb0a898, glasses: 'dark', jaw: 1.1, nose: 1.2, brow: 1.3 }, c: { jacket: 0x2c2a28, stripe: 0xf2c14e, helmet: 0x6a6c70, helmetStripe: 0xf2c14e, pants: 0x24262c } },
+  DEX: { style: 4, gear: 'mx', pattern: 5, visor: 0x40a0d8, face: { skin: 0xc48a66 }, c: { jacket: 0x5aa02c, stripe: 0x15181a, helmet: 0x8fd14f, helmetStripe: 0x15181a, pants: 0x5aa02c } },
+  ROXY: { build: 'fem', style: 1, gear: 'full', pattern: 0, ears: true, visor: 0xe070c0, emblem: 'ROXY', sub: 'MEOW!', ink: '#ff9ae0', face: { fem: 1, skin: 0xf0c4a8, hair: 'bob', hairColor: 0xff6fcf, lip: 0xe05090, jaw: 0.88, nose: 0.8, eye: 0x5080c0, smile: 3 }, c: { jacket: 0xf2eef2, stripe: 0xff6fcf, helmet: 0xff6fcf, helmetStripe: 0xffffff, pants: 0xf2eef2 } },
+  TANK: { build: 'heavy', style: 2, gear: 'none', goggles: true, visor: 0x8a2018, emblem: 'TANK', sub: 'NO BRAKES', face: { skin: 0x6a4630, bandana: 0x1c1e22, jaw: 1.2, nose: 1.25, brow: 1.4, fat: 0.6 }, c: { jacket: 0x33363c, stripe: 0x9aa2ae, helmet: 0x555b66, helmetStripe: 0x222429, pants: 0x2b2d30 } },
+  LUCKY: { style: 0, gear: 'open', pattern: 5, emblem: '777', sub: 'LUCKY', ink: '#ffd23d', face: { skin: 0xd8a884, glasses: 'dark', hair: 'slick', hairColor: 0x1a1410, beard: 'goatee', cigar: 1, smile: 3 }, c: { jacket: 0xe8e4da, stripe: 0x4fd1ff, helmet: 0x2a4a9c, helmetStripe: 0xc02828, pants: 0x22262e } },
+  NULL: { style: 1, gear: 'full', pattern: 3, visor: 'null', emblem: '∅', sub: 'NULL', ink: '#ff2a18', c: { jacket: 0x0b0b0d, stripe: 0x1a1a1e, helmet: 0x0a0a0c, helmetStripe: 0x7a0c08, pants: 0x0b0b0d } },
+  NAN: { style: 0, gear: 'none', emblem: 'BLOOD RUN', sub: '南', ink: '#ffb020', face: { skin: 0xc99470, hair: 'short', hairColor: 0x14100e, stubble: 0.8, scar: 1, jaw: 1.04, brow: 1.1, eye: 0x3a2818 }, c: { jacket: 0x3a1614, stripe: 0xffb020, helmet: 0x111111, helmetStripe: 0xffb020, pants: 0x20222a } },
+  YE: { style: 0, gear: 'none', emblem: 'BLOOD', sub: '血路', face: { skin: 0xd0a07c, hair: 'short', hairColor: 0x120e0c, stubble: 0.2, jaw: 0.98, eye: 0x3a2818 }, c: { jacket: 0x1c1f26, stripe: 0xf2f2f0, helmet: 0xffc629, helmetStripe: 0x16181c, pants: 0x222a38 } },
+  ZHOU: { build: 'heavy', style: 2, gear: 'none', emblem: '老周', sub: '修车铺', face: { skin: 0xb98460, hair: 'slick', hairColor: 0x8a8682, beard: 'mustache', fat: 0.5, jaw: 1.08, nose: 1.2, brow: 1.2, stubble: 0.5, cigar: 1 }, c: { jacket: 0x40505a, stripe: 0xd8a040, helmet: 0x555555, helmetStripe: 0x222222, pants: 0x39404a } },
+  COP: { style: 3, gear: 'none', face: { skin: 0xd0a080, hair: 'slick', hairColor: 0x4a4440, beard: 'mustache', glasses: 'gold', jaw: 1.12, nose: 1.1, brow: 1.2 }, c: { jacket: 0x1b2a4a, stripe: 0xd9a93a, helmet: 0xf4f5f7, helmetStripe: 0x1b2f6e, pants: 0x1b2a4a } },
+  KING: { build: 'heavy', style: 0, gear: 'none', emblem: 'K', sub: 'KING CORP', face: { skin: 0xdcb090, hair: 'slick', hairColor: 0x15120f, beard: 'goatee', patch: 1, jaw: 1.04, fat: 0.7, nose: 1.05, brow: 1.1, cigar: 1, earring: 1, smile: 5 }, c: { jacket: 0xe9e2d2, stripe: 0xb8902c, helmet: 0x111111, helmetStripe: 0xb8902c, pants: 0xd8d0c0 } },
+};
+
+// 合成 BikeModel / Rider 需要的 rider 参数
+export function riderOf(name, over = {}) {
+  const L = LOOKS[name] || LOOKS.YE;
+  return { ...L.c, look: { ...L, ...over } };
+}

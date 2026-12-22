@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { Parts, canvasTexture } from './parts.js';
 import { mulberry32 } from '../core/util.js';
+import { broadTree, pineTree, palmTree, bushPlant, deadTree } from './flora.js';
+import { buildingMaterial } from '../gfx/building.js';
+import { rocks, mesaRock, saguaroPlant, neonSign, neonWide, holoAd, roofJunk, NEON_N } from './props2.js';
 
 // 路边物件工厂：每种物件若干变体，全部烘焙为顶点色网格，供 InstancedMesh 批量绘制。
 // 约定：物件原点在地面，正面朝 +z（朝向驶来的玩家）。
@@ -13,103 +16,6 @@ const METAL = 0x8d939b;
 
 // ---------------------------------------------------------------- 植物
 
-function oak(rnd, v, snow = false) {
-  const P = new Parts();
-  const h = 2.4 + rnd() * 1.4;
-  P.cyl(0.16, 0.3, h, 6, 0x5d4128, 0, h / 2, 0, { flat: true });
-  P.cyl(0.07, 0.1, 1.2, 5, 0x5d4128, 0.4, h * 0.8, 0, { r: [0, 0, -0.7], flat: true });
-  const greens = [[0x4f8a3a, 0x5f9a42, 0x3f7a33], [0x6a9a3a, 0x7faa45, 0x5a8a35], [0x3d7040, 0x4a8048, 0x335f36]][v % 3];
-  const blobs = 3 + Math.floor(rnd() * 3);
-  for (let i = 0; i < blobs; i += 1) {
-    const r = 1.1 + rnd() * 0.9;
-    const a = rnd() * Math.PI * 2;
-    const d = i === 0 ? 0 : 0.6 + rnd() * 0.7;
-    P.ico(r, 1, snow ? 0xeef3f7 : pick(rnd, greens), Math.cos(a) * d, h + 0.9 + rnd() * 1.1, Math.sin(a) * d, { jitter: 0.18, shade: 0.12 });
-  }
-  return P;
-}
-
-function pine(rnd, v, snow = false) {
-  const P = new Parts();
-  const tiers = 3 + (v % 2);
-  const H = 5 + rnd() * 3;
-  P.cyl(0.14, 0.24, 1.6, 6, 0x4f3620, 0, 0.8, 0, { flat: true });
-  const green = [0x2f5a3a, 0x355f33, 0x284f35][v % 3];
-  for (let i = 0; i < tiers; i += 1) {
-    const k = i / tiers;
-    const r = 2.0 * (1 - k * 0.7);
-    const y = 1.3 + k * (H - 1.8);
-    P.cone(r, H / tiers + 1.1, 8, green, 0, y + (H / tiers + 1.1) / 2, 0, { jitter: 0.08, shade: 0.12 });
-    if (snow) P.cone(r * 0.72, (H / tiers) * 0.55, 8, 0xf2f6fa, 0, y + (H / tiers + 1.1) * 0.78, 0, { jitter: 0.05, shade: 0.05 });
-  }
-  return P;
-}
-
-function bush(rnd, v) {
-  const P = new Parts();
-  const greens = [0x4f8a3a, 0x6a9a3a, 0x3d7040];
-  const n = 2 + Math.floor(rnd() * 2);
-  for (let i = 0; i < n; i += 1) {
-    const r = 0.6 + rnd() * 0.5;
-    P.ico(r, 0, greens[(v + i) % 3], (rnd() - 0.5) * 1.2, r * 0.6, (rnd() - 0.5) * 1.2, { jitter: 0.12, shade: 0.1, s: [1, 0.75, 1] });
-  }
-  if (v === 2) for (let i = 0; i < 5; i += 1) P.sphere(0.09, 5, 4, pick(rnd, [0xe84f6a, 0xf2e34a, 0xffffff]), (rnd() - 0.5) * 1.4, 0.6 + rnd() * 0.4, 0.2 + rnd() * 0.5);
-  return P;
-}
-
-function palm(rnd, v) {
-  const P = new Parts();
-  const segs = 7;
-  const lean = (0.08 + rnd() * 0.1) * (v % 2 ? 1 : -1);
-  let x = 0;
-  let y = 0;
-  for (let i = 0; i < segs; i += 1) {
-    const len = 1.05;
-    const a = lean * (1 + i * 0.25);
-    const cx = x + Math.sin(a) * len * 0.5;
-    const cy = y + Math.cos(a) * len * 0.5;
-    P.cyl(0.17 - i * 0.012, 0.21 - i * 0.012, len + 0.05, 7, i % 2 ? 0x8a6a44 : 0x7a5c3a, cx, cy, 0, { r: [0, 0, -a], flat: true });
-    x += Math.sin(a) * len;
-    y += Math.cos(a) * len;
-  }
-  const fronds = 8;
-  for (let i = 0; i < fronds; i += 1) {
-    const a = (i / fronds) * Math.PI * 2 + rnd() * 0.3;
-    const c = pick(rnd, [0x3f8a3a, 0x4d9a40, 0x357a32]);
-    for (let k = 0; k < 2; k += 1) {
-      const len = 1.5;
-      const pitch = -0.25 - k * 0.55;
-      const off = k * 1.35;
-      const dx = Math.cos(a) * (0.7 + off);
-      const dz = Math.sin(a) * (0.7 + off);
-      P.box(0.55 - k * 0.12, 0.05, len, c, x + dx, y - k * 0.45, dz, { r: [pitch, -a + Math.PI / 2, 0], order: 'YXZ', shade: 0.1 });
-    }
-  }
-  for (let i = 0; i < 3; i += 1) P.sphere(0.14, 6, 5, 0x5a4020, x + (rnd() - 0.5) * 0.35, y - 0.25, (rnd() - 0.5) * 0.35);
-  return P;
-}
-
-function saguaro(rnd, v) {
-  const P = new Parts();
-  const green = [0x4f7a3a, 0x5a8540, 0x46703a][v % 3];
-  const H = 3.2 + rnd() * 2.6;
-  P.cyl(0.34, 0.38, H, 10, green, 0, H / 2, 0, { flat: false });
-  P.sphere(0.34, 10, 6, green, 0, H, 0);
-  const arms = v === 0 ? 2 : v === 1 ? 1 : 3;
-  for (let i = 0; i < arms; i += 1) {
-    const side = i % 2 ? -1 : 1;
-    const ay = H * (0.35 + rnd() * 0.3);
-    const out = 0.7 + rnd() * 0.3;
-    const up = 0.9 + rnd() * 1.1;
-    const rz = i === 2 ? Math.PI / 2 : 0;
-    P.cyl(0.22, 0.22, out, 8, green, side * out / 2, ay, 0, { r: [rz, 0, Math.PI / 2] });
-    P.cyl(0.22, 0.22, up, 8, green, side * out, ay + up / 2, 0);
-    P.sphere(0.22, 8, 5, green, side * out, ay + up, 0);
-    P.sphere(0.22, 8, 5, green, side * out, ay, 0);
-  }
-  return P;
-}
-
 function barrelCactus(rnd) {
   const P = new Parts();
   for (let i = 0; i < 3; i += 1) {
@@ -120,70 +26,54 @@ function barrelCactus(rnd) {
   return P;
 }
 
-function deadTree(rnd) {
-  const P = new Parts();
-  const c = 0x7a6a58;
-  P.cyl(0.1, 0.2, 3, 5, c, 0, 1.5, 0, { flat: true });
-  for (let i = 0; i < 4; i += 1) {
-    const a = rnd() * Math.PI * 2;
-    P.cyl(0.04, 0.08, 1.4, 4, c, Math.cos(a) * 0.4, 2.2 + rnd(), Math.sin(a) * 0.4, { r: [Math.sin(a) * 0.9, 0, -Math.cos(a) * 0.9], flat: true });
-  }
-  return P;
-}
-
-function rock(rnd, v, palette) {
-  const P = new Parts();
-  const n = 1 + Math.floor(rnd() * 3);
-  for (let i = 0; i < n; i += 1) {
-    const r = (i === 0 ? 1.1 : 0.6) + rnd() * 0.8;
-    P.add(new THREE.DodecahedronGeometry(r, 0), pick(rnd, palette), {
-      p: [(rnd() - 0.5) * 2, r * 0.45, (rnd() - 0.5) * 2], s: [1 + rnd() * 0.5, 0.6 + rnd() * 0.5, 1 + rnd() * 0.4],
-      r: [rnd(), rnd() * 3, rnd()], jitter: 0.2, shade: 0.12,
-    });
-  }
-  return P;
-}
-
-// 远景台地（沙漠）
-function mesa(rnd, v) {
-  const P = new Parts();
-  const cols = [0xb4643f, 0xc27a52, 0xa85a38, 0xd08a5c];
-  const R = 12 + rnd() * 14;
-  const H = 18 + rnd() * 22;
-  const layers = 4;
-  for (let i = 0; i < layers; i += 1) {
-    const r0 = R * (1.35 - i * 0.12);
-    const r1 = R * (1.2 - i * 0.12);
-    const h = H / layers;
-    P.cyl(r1, r0, h, 7 + v, cols[i % cols.length], 0, h * i + h / 2, 0, { jitter: 1.4, shade: 0.08, flat: true });
-  }
-  P.cyl(R * 0.72, R * 0.78, 1.2, 7 + v, 0xc98a5c, 0, H + 0.6, 0, { jitter: 0.8, flat: true });
-  return P;
-}
-
 // ---------------------------------------------------------------- 建筑
+
+// 双坡屋顶：沿 x 方向的人字顶，带出檐与山墙
+function gable(P, W, D, H, rise, color, wall, over = 0.45) {
+  const sh = new THREE.Shape();
+  const hd = D / 2 + over;
+  const t = 0.16;
+  sh.moveTo(-hd, 0); sh.lineTo(0, rise); sh.lineTo(hd, 0); sh.lineTo(hd, t); sh.lineTo(0, rise + t * 1.5); sh.lineTo(-hd, t); sh.lineTo(-hd, 0);
+  const g = new THREE.ExtrudeGeometry(sh, { depth: W + over * 2, bevelEnabled: false });
+  g.translate(0, 0, -(W + over * 2) / 2);
+  g.rotateY(Math.PI / 2);
+  P.add(g, color, { p: [0, H - 0.1, 0], shade: 0.05 });
+  const tri = new THREE.Shape();
+  tri.moveTo(-D / 2, 0); tri.lineTo(0, rise * 0.96); tri.lineTo(D / 2, 0);
+  const w = new THREE.ExtrudeGeometry(tri, { depth: W, bevelEnabled: false });
+  w.translate(0, 0, -W / 2);
+  w.rotateY(Math.PI / 2);
+  P.add(w, wall, { p: [0, H - 0.1, 0] });
+}
 
 function house(rnd, v) {
   const P = new Parts();
-  const walls = [0xe8dcc6, 0xd7c2a3, 0xc9d3d8, 0xe3c9c0, 0xf0ead8];
-  const roofs = [0x8a3f33, 0x5a4a44, 0x3d5566, 0x7a5a3a];
-  const W = 6 + rnd() * 3;
-  const D = 5 + rnd() * 2;
-  const H = 3 + rnd() * 1.2;
-  const wall = pick(rnd, walls);
-  P.box(W, H, D, wall, 0, H / 2, 0, { shade: 0.03 });
-  const roof = new THREE.CylinderGeometry(D * 0.62, D * 0.62, W + 0.5, 3, 1);
-  P.add(roof, pick(rnd, roofs), { p: [0, H + D * 0.3, 0], r: [0, 0, Math.PI / 2], s: [1, 1, 1.0], shade: 0.06 });
-  P.box(0.9, 1.9, 0.1, 0x5a3a24, W * 0.2, 0.95, D / 2 + 0.03);
-  for (const x of [-W * 0.28, W * 0.02]) {
-    P.box(1.1, 1.0, 0.08, 0x2c3a48, x, H * 0.58, D / 2 + 0.03);
-    P.box(1.3, 0.1, 0.12, 0xf2f2f0, x, H * 0.58 - 0.55, D / 2 + 0.05);
-  }
-  P.box(0.6, 1.6, 0.6, 0x7a5a4a, -W * 0.3, H + D * 0.45, -D * 0.1);
+  const wall = pick(rnd, [0xe8dcc6, 0xb9a68a, 0xa8b6bd, 0xc9ab9c, 0xe6e0d0]);
+  const W = 7.5 + rnd() * 3;
+  const D = 6 + rnd() * 1.6;
+  const H = 3.3 + rnd() * 0.8;
+  P.box(W + 0.3, 0.4, D + 0.3, 0x6a6660, 0, 0.2, 0);
+  P.box(W, H, D, wall, 0, H / 2, 0);
+  for (let y = 0.6; y < H; y += 0.28) P.box(W + 0.05, 0.03, D + 0.05, wall, 0, y, 0);
+  gable(P, W, D, H, D * 0.36, pick(rnd, [0x5e2f27, 0x3c3734, 0x33444f, 0x54402c]), wall);
+  // 门廊
+  P.box(W * 0.62, 0.18, 1.9, 0x7a6248, 0, 0.42, D / 2 + 0.95);
+  P.box(W * 0.66, 0.14, 2.2, 0x4a4240, 0, 2.75, D / 2 + 1.0, { r: [0.12, 0, 0] });
+  for (const x of [-W * 0.3, -W * 0.1, W * 0.1, W * 0.3]) P.box(0.12, 2.3, 0.12, 0xe9e5da, x, 1.6, D / 2 + 1.75);
+  P.box(0.95, 2.05, 0.1, 0x5a3420, W * 0.08, 1.5, D / 2 + 0.05);
+  const win = (x, y, z, ry) => {
+    P.box(1.15, 1.25, 0.1, 0xe9e5da, x, y, z, { r: [0, ry, 0] });
+    P.box(0.95, 1.05, 0.14, 0x1a2530, x, y, z, { r: [0, ry, 0] });
+    P.box(0.05, 1.05, 0.17, 0xe9e5da, x, y, z, { r: [0, ry, 0] });
+    P.box(0.95, 0.05, 0.17, 0xe9e5da, x, y, z, { r: [0, ry, 0] });
+  };
+  for (const x of [-W * 0.3, -W * 0.12, W * 0.32]) win(x, 1.85, D / 2 + 0.02, 0);
+  for (const s of [-1, 1]) for (const z of [-D * 0.22, D * 0.2]) win(s * (W / 2 + 0.02), 1.85, z, Math.PI / 2);
+  P.box(0.75, 2.2, 0.75, 0x74503e, -W * 0.28, H + D * 0.26, -D * 0.12);
+  P.box(0.9, 0.16, 0.9, 0x5a4a42, -W * 0.28, H + D * 0.26 + 1.1, -D * 0.12);
   if (v === 1) {
-    // 带围栏的小院
-    for (let i = -3; i <= 3; i += 1) P.box(0.08, 0.8, 0.08, 0xf2f2f0, i * 1.2, 0.4, D / 2 + 2.5);
-    P.box(7.4, 0.08, 0.06, 0xf2f2f0, 0, 0.62, D / 2 + 2.5);
+    for (let i = -5; i <= 5; i += 1) P.box(0.09, 0.9, 0.05, 0xf2f2ee, i * 0.9, 0.45, D / 2 + 4);
+    for (const y of [0.32, 0.68]) P.box(9.3, 0.07, 0.05, 0xf2f2ee, 0, y, D / 2 + 3.97);
   }
   return P;
 }
@@ -296,64 +186,12 @@ function chalet(rnd, v) {
   const D = 6;
   P.box(W, 1.2, D, 0x7a7a78, 0, 0.6, 0);
   P.box(W, 2.8, D, v ? 0x8a5a34 : 0x6e4526, 0, 2.6, 0, { shade: 0.04 });
-  const roof = new THREE.CylinderGeometry(4.6, 4.6, D + 1.2, 3, 1);
-  P.add(roof, 0xf2f5f8, { p: [0, 5.3, 0], r: [Math.PI / 2, 0, 0], s: [1, 1, 1] });
-  P.add(new THREE.CylinderGeometry(4.4, 4.4, D + 1.3, 3, 1), 0x5a3a24, { p: [0, 5.15, 0], r: [Math.PI / 2, 0, 0] });
+  gable(P, D, W, 4.1, 2.7, 0xe9eff5, 0x5a3a24, 0.9);
+  gable(P, D, W, 3.95, 2.7, 0x4a3020, 0x5a3a24, 0.95);
   P.box(1, 1.8, 0.1, 0x3a2414, 0, 2.2, D / 2 + 0.03);
   P.box(W + 0.4, 0.15, 1.2, 0x5a3a24, 0, 2.4, D / 2 + 0.6);
   for (const x of [-1.8, 1.8]) P.box(1, 1, 0.08, 0xffd98a, x, 2.8, D / 2 + 0.04, { glow: true });
   P.box(0.6, 2, 0.6, 0x6b6b6b, 1.6, 6.2, 0);
-  return P;
-}
-
-// 城市楼宇：窗户在夜里亮灯
-function building(rnd, v, night) {
-  const P = new Parts();
-  const W = 10 + rnd() * 10;
-  const D = 10 + rnd() * 8;
-  const floors = 4 + Math.floor(rnd() * 14);
-  const fh = 3.2;
-  const H = floors * fh + 1;
-  const walls = [0x3a3f4a, 0x4a4540, 0x2f3542, 0x5a5550, 0x42464e, 0x6a6258];
-  const wall = walls[v % walls.length];
-  P.box(W, H, D, wall, 0, H / 2, 0, { shade: 0.02 });
-  // 底商
-  P.box(W + 0.2, 3.2, D + 0.2, 0x24262c, 0, 1.6, 0);
-  const shopCol = pick(rnd, [0xff4d8d, 0x39d0ff, 0xffc93c, 0x7cff6b, 0xff7a3c]);
-  P.box(W * 0.8, 0.5, 0.1, shopCol, 0, 3.0, D / 2 + 0.16, { glow: night });
-  P.box(W * 0.7, 2, 0.06, night ? 0xffe2a8 : 0x3a4452, 0, 1.3, D / 2 + 0.14, { glow: night });
-  const cols = Math.max(2, Math.floor(W / 2.6));
-  const colsD = Math.max(2, Math.floor(D / 2.6));
-  const warm = [0xb89660, 0xc8a878, 0x7f9ab8, 0xb8a888];
-  for (let f = 1; f < floors; f += 1) {
-    const y = f * fh + 1.6;
-    for (let c = 0; c < cols; c += 1) {
-      const x = -W / 2 + (c + 0.5) * (W / cols);
-      const lit = night && rnd() < 0.26;
-      P.quad(1.4, 1.7, lit ? pick(rnd, warm) : 0x1e2733, x, y, D / 2 + 0.02, { glow: lit });
-    }
-    for (const side of [-1, 1]) {
-      for (let c = 0; c < colsD; c += 1) {
-        const z = -D / 2 + (c + 0.5) * (D / colsD);
-        const lit = night && rnd() < 0.26;
-        P.quad(1.4, 1.7, lit ? pick(rnd, warm) : 0x1e2733, side * (W / 2 + 0.02), y, z, { glow: lit, r: [0, side * Math.PI / 2, 0] });
-      }
-    }
-  }
-  // 楼顶
-  P.box(W * 0.3, 1.6, D * 0.3, 0x55585e, W * 0.15, H + 0.8, -D * 0.1);
-  if (rnd() < 0.5) {
-    P.cyl(1.1, 1.1, 2.2, 8, 0x6b5a48, -W * 0.25, H + 2, D * 0.15);
-    P.cone(1.2, 0.8, 8, 0x5a4a3a, -W * 0.25, H + 3.5, D * 0.15);
-  }
-  P.box(0.1, 5, 0.1, METAL, W * 0.3, H + 2.5, D * 0.3);
-  P.sphere(0.2, 6, 4, 0xff2020, W * 0.3, H + 5.1, D * 0.3, { glow: night });
-  // 霓虹竖招牌
-  if (night && rnd() < 0.55) {
-    const nc = pick(rnd, [0xff3d8b, 0x2de2ff, 0xa66bff, 0xffd23d, 0x5cff8a]);
-    P.box(0.5, Math.min(H - 5, 9), 1.6, 0x14161c, W / 2 + 0.3, 3.5 + Math.min(H - 5, 9) / 2, D / 2 - 1.5);
-    P.box(0.14, Math.min(H - 5, 9) - 0.6, 1.3, nc, W / 2 + 0.58, 3.5 + Math.min(H - 5, 9) / 2, D / 2 - 1.5, { glow: true });
-  }
   return P;
 }
 
@@ -401,10 +239,9 @@ function busStop(rnd, v, night) {
 
 function cityTree(rnd, v) {
   const P = new Parts();
-  P.box(1.4, 0.4, 1.4, 0x6e6e70, 0, 0.2, 0);
-  P.cyl(0.1, 0.14, 2.6, 6, 0x4a3522, 0, 1.5, 0);
-  for (let i = 0; i < 3; i += 1) P.ico(0.9 + rnd() * 0.4, 1, pick(rnd, [0x2f5a32, 0x3a6a3a, 0x2a4f2e]), (rnd() - 0.5) * 0.8, 3.1 + rnd() * 0.8, (rnd() - 0.5) * 0.8, { jitter: 0.12, shade: 0.1 });
-  return P;
+  P.box(1.5, 0.4, 1.5, 0x5e5e62, 0, 0.2, 0);
+  P.box(1.2, 0.42, 1.2, 0x2a2018, 0, 0.21, 0);
+  return [...P.build(), ...broadTree(rnd, v, { city: true, tint: [0x4c6a38, 0x55703a] })];
 }
 
 function fence(rnd, v) {
@@ -462,7 +299,7 @@ function chevron(rnd, v) {
 const AD_TEXTS = [
   { bg: '#e8392b', fg: '#ffffff', a: 'NITRO COLA', b: '喝了就能飞', accent: '#ffd23d' },
   { bg: '#1d2b53', fg: '#ffd23d', a: 'ROAD KING', b: '轮胎 · 抓地王者', accent: '#ffffff' },
-  { bg: '#ffd23d', fg: '#1b1b1b', a: '暴力摩托', b: 'ROAD RASH 3D', accent: '#e8392b' },
+  { bg: '#ffd23d', fg: '#1b1b1b', a: '暴力摩托', b: '血路杯 · 今夜发车', accent: '#e8392b' },
   { bg: '#15a37a', fg: '#ffffff', a: 'MAD DOG 机油', b: '引擎永不熄火', accent: '#1b1b1b' },
   { bg: '#6a2bd9', fg: '#ffffff', a: 'SUNSET MOTEL', b: '前方 5 公里', accent: '#ff9ad5' },
   { bg: '#f2f2ee', fg: '#e8392b', a: '极速保险', b: '摔车？我们赔！', accent: '#1d2b53' },
@@ -543,20 +380,19 @@ function skullSign() {
 
 // 每种物件：builder(rnd, variant, night) / 变体数 / 碰撞半径 / 是否实心 / 中文名 / 是否投影
 export const PROP_KINDS = {
-  oak: { build: (r, v) => oak(r, v), variants: 3, radius: 0.9, solid: true, label: '大树' },
-  snowOak: { build: (r, v) => oak(r, v, true), variants: 2, radius: 0.9, solid: true, label: '大树' },
-  pine: { build: (r, v) => pine(r, v), variants: 3, radius: 0.9, solid: true, label: '松树' },
-  snowPine: { build: (r, v) => pine(r, v, true), variants: 3, radius: 0.9, solid: true, label: '雪松' },
-  bush: { build: bush, variants: 3, radius: 1.0, solid: false, label: '灌木' },
-  palm: { build: palm, variants: 3, radius: 0.6, solid: true, label: '椰子树' },
-  saguaro: { build: saguaro, variants: 3, radius: 0.6, solid: true, label: '仙人掌' },
+  oak: { build: (r, v) => broadTree(r, v), variants: 4, radius: 0.9, solid: true, label: '大树' },
+  pine: { build: (r, v) => pineTree(r, v), variants: 3, radius: 0.9, solid: true, label: '松树' },
+  snowPine: { build: (r, v) => pineTree(r, v, 1), variants: 3, radius: 0.9, solid: true, label: '雪松' },
+  bush: { build: (r, v) => bushPlant(r, v), variants: 3, radius: 1.0, solid: false, label: '灌木' },
+  palm: { build: palmTree, variants: 3, radius: 0.6, solid: true, label: '椰子树' },
+  saguaro: { build: saguaroPlant, variants: 3, radius: 0.6, solid: true, label: '仙人掌' },
   barrelCactus: { build: barrelCactus, variants: 2, radius: 0.8, solid: false, label: '仙人球' },
   deadTree: { build: deadTree, variants: 2, radius: 0.5, solid: true, label: '枯树' },
-  rockGray: { build: (r, v) => rock(r, v, [0x8a8a86, 0x7a7c80, 0x96948e]), variants: 3, radius: 1.6, solid: true, label: '岩石' },
-  rockRed: { build: (r, v) => rock(r, v, [0xb4643f, 0xc27a52, 0xa35a3a]), variants: 3, radius: 1.6, solid: true, label: '岩石' },
-  rockSnow: { build: (r, v) => rock(r, v, [0x6b6f78, 0x7b7f88, 0xe8eef4]), variants: 3, radius: 1.6, solid: true, label: '岩石' },
-  rockCoast: { build: (r, v) => rock(r, v, [0x8a7a6a, 0x7a6a5c, 0x9a8a78]), variants: 3, radius: 1.6, solid: true, label: '礁石' },
-  mesa: { build: mesa, variants: 3, radius: 20, solid: false, label: '台地', noShadow: true },
+  rockGray: { build: (r, v) => rocks(r, v, 0x7c7a74, 'gray'), variants: 3, radius: 1.6, solid: true, label: '岩石' },
+  rockRed: { build: (r, v) => rocks(r, v, 0xb05a34, 'red'), variants: 3, radius: 1.6, solid: true, label: '岩石' },
+  rockSnow: { build: (r, v) => rocks(r, v, 0x6c6f78, 'snow'), variants: 3, radius: 1.6, solid: true, label: '岩石' },
+  rockCoast: { build: (r, v) => rocks(r, v, 0x8a7460, 'coast'), variants: 3, radius: 1.6, solid: true, label: '礁石' },
+  mesa: { build: mesaRock, variants: 3, radius: 20, solid: false, label: '台地', noShadow: true },
   house: { build: house, variants: 3, radius: 4, solid: true, label: '房屋' },
   barn: { build: barn, variants: 1, radius: 5, solid: true, label: '谷仓' },
   hay: { build: hayBale, variants: 2, radius: 1.5, solid: true, label: '草垛' },
@@ -567,7 +403,11 @@ export const PROP_KINDS = {
   lighthouse: { build: lighthouse, variants: 1, radius: 2, solid: true, label: '灯塔' },
   sailboat: { build: sailboat, variants: 2, radius: 0, solid: false, label: '', water: true, noShadow: true },
   chalet: { build: chalet, variants: 2, radius: 4, solid: true, label: '木屋' },
-  building: { build: building, variants: 8, radius: 8, solid: true, label: '大楼', night: true },
+  building: { build: (r, v, night) => [{ geo: new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), mat: buildingMaterial({ night }) }], variants: 1, radius: 7.5, solid: true, label: '大楼', seeded: true },
+  neon: { build: neonSign, variants: NEON_N, radius: 0, solid: false, label: '', noShadow: true },
+  neonWide: { build: neonWide, variants: NEON_N, radius: 0, solid: false, label: '', noShadow: true },
+  holo: { build: holoAd, variants: 3, radius: 0, solid: false, label: '', noShadow: true },
+  roof: { build: roofJunk, variants: 2, radius: 0, solid: false, label: '', noShadow: true },
   streetLamp: { build: streetLamp, variants: 1, radius: 0.35, solid: true, label: '路灯', night: true, lamp: true },
   trafficLight: { build: trafficLight, variants: 3, radius: 0.35, solid: true, label: '红绿灯', night: true },
   busStop: { build: busStop, variants: 1, radius: 1.6, solid: true, label: '公交站', night: true },
@@ -588,7 +428,8 @@ export function buildPropKind(id, night) {
   const variants = [];
   for (let v = 0; v < kind.variants; v += 1) {
     const rnd = mulberry32(id.length * 131 + v * 977 + (night ? 5 : 0));
-    variants.push(kind.build(rnd, v, night).build());
+    const b = kind.build(rnd, v, night);
+    variants.push(Array.isArray(b) ? b : b.build());
   }
   return variants;
 }

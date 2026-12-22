@@ -36,7 +36,20 @@ export class CameraRig {
     let lambda = 7;
     let fovTarget = 62;
 
-    if (race.state === 'finished' || race.state === 'over') {
+    if (race.koCam) {
+      // 击倒特写：贴地侧拍被打飞的人
+      const k = race.koCam;
+      const c = k.r.crash;
+      if (c) {
+        track.project(c.rs, c.rx, look, 1.0 + (c.phase === 'fly' ? c.rh * 0.62 : 0));
+        track.project(c.rs + (k.a > 0.5 ? 4.6 : -3.4), c.rx + k.side * (5.4 - k.t * 0.6), pos, 0.8 + k.a * 1.2);
+      }
+      this.pos.copy(pos);
+      this.look.copy(look);
+      lambda = 60;
+      fovTarget = 42;
+      this.fov = 42;
+    } else if (race.state === 'finished' || race.state === 'over') {
       // 环绕运镜
       this.orbit += dt * 0.45;
       const target = p.mode === 'ride' ? p : null;
@@ -72,7 +85,10 @@ export class CameraRig {
         fovTarget = 60 + p.v * 0.24;
         lambda = 9;
       }
-      if (p.nitro) fovTarget += 10;
+      if (p.nitro) fovTarget += 12;
+      if (race.rageT > 0) fovTarget -= 14;
+      // 空中特技时拉远仰拍
+      if (p.air && (p.flip || p.roll)) { pos.y -= 0.9; fovTarget += 6; }
     }
 
     if (this.snapNext) {
@@ -100,6 +116,14 @@ export class CameraRig {
 
   // 菜单/车库：围绕停在路边的摩托缓慢旋转
   updateMenu(dt, target, dist = 6.5, height = 1.6, speed = 0.18) {
+    if (this.debug) {
+      const d = this.debug;
+      this.camera.position.set(target.x + Math.sin(d.az) * Math.cos(d.el) * d.dist, target.y + d.y + Math.sin(d.el) * d.dist, target.z + Math.cos(d.az) * Math.cos(d.el) * d.dist);
+      this.camera.lookAt(target.x + (d.x || 0), target.y + d.y, target.z + (d.z || 0));
+      this.camera.fov = d.fov;
+      this.camera.updateProjectionMatrix();
+      return;
+    }
     this.orbit += dt * speed;
     pos.set(target.x + Math.sin(this.orbit) * dist, target.y + height, target.z + Math.cos(this.orbit) * dist);
     this.pos.lerp(pos, 1 - Math.exp(-3 * dt));

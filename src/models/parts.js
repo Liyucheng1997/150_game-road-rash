@@ -1,9 +1,21 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { patch, replaceChunk } from '../gfx/atmosphere.js';
+import { TEX } from '../gfx/bake.js';
 
 // 把许多小几何体烘焙成一个带顶点色的网格：场景物件一次绘制调用即可渲染，适合 InstancedMesh
 
-export const PROP_MAT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86, metalness: 0.04 });
+// 三平面投影的污渍、灰泥颗粒与细微凹凸，让纯色构件不再像积木
+export const PROP_MAT = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86, metalness: 0.04 }), 'prop', (sh) => {
+  sh.uniforms.tP = { value: TEX.get('plaster') };
+  sh.uniforms.tN = { value: TEX.noise() };
+  sh.vertexShader = sh.vertexShader.replace('void main() {', 'varying vec3 vP,vNl; void main() { vP=position; vNl=normal;');
+  sh.fragmentShader = sh.fragmentShader.replace('void main() {', 'varying vec3 vP,vNl; uniform sampler2D tP,tN; vec2 pu; vec4 pk; void main() {');
+  sh.fragmentShader = replaceChunk(sh.fragmentShader, 'color_fragment', `#include <color_fragment>
+    vec3 an=abs(vNl); pu=an.x>an.y&&an.x>an.z?vP.zy:an.y>an.z?vP.xz:vP.xy; pk=texture2D(tP,pu*.35); float n=texture2D(tN,pu*.06+.3).r, s=texture2D(tN,vec2(pu.x*.5,pu.y*.05)).r;
+    diffuseColor.rgb*=(.5+.62*pk.b)*(.78+.42*n); diffuseColor.rgb*=1.-.3*smoothstep(.5,.75,s)*(1.-an.y); diffuseColor.rgb*=mix(.72,1.,smoothstep(0.,.8,vP.y));`);
+  sh.fragmentShader = replaceChunk(sh.fragmentShader, 'normal_fragment_maps', 'normal=bump(normal,-vViewPosition,pu,(pk.xy-.5)*1.2);');
+});
 export const GLOW_MAT = new THREE.MeshBasicMaterial({ vertexColors: true, fog: true });
 GLOW_MAT.color.setScalar(1.25);
 export const METAL_MAT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.35, metalness: 0.75 });

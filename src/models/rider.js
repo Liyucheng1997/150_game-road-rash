@@ -1,32 +1,57 @@
 import * as THREE from 'three';
-import { MAT, cloth, paint } from './materials.js';
 import { clamp, lerp } from '../core/util.js';
+import { bodyGeometry, outfitMaterial, DirectSkeleton, BONES, B, REST, L_UPPER, L_FORE, L_THIGH, L_SHIN } from './human.js';
+import { buildHead } from './head.js';
+import { WEAPON_BUILDERS, updateChain } from './weapons.js';
 
-// 车手：关节位置每帧由姿态参数 + 两段骨 IK 求解，四肢用胶囊体摆放在关节之间。
-// 骑行时手握车把、脚踩脚踏；出拳/踢腿/挥武器只需移动手脚目标点。摔车时脱离摩托做翻滚、躺地、奔跑、上车动画。
+// 车手动画：姿态参数 → 脊柱/两段骨 IK → 16 根骨骼矩阵 → 蒙皮人体。
+// 骑行时手握车把、脚踩脚踏；出拳、踢腿、蓄力、翻滚、奔跑、剧情站姿都由程序生成。
 
-const UP = new THREE.Vector3(0, 1, 0);
-const L_UPPER = 0.3;
-const L_FORE = 0.29;
-const L_THIGH = 0.43;
-const L_SHIN = 0.44;
-
-const v = () => new THREE.Vector3();
-const _d = v();
-const _p = v();
-const _t = v();
+const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const UP = V(0, 1, 0);
+const BACK = V(0, 0, 1);
+const FWD = V(0, 0, -1);
+const _d = V(); const _p = V(); const _t = V(); const _u = V(); const _x = V(); const _y = V(); const _z = V(); const _w = V();
 const _m = new THREE.Matrix4();
-const _x = v();
-const _y = v();
-const _z = v();
+const _q = new THREE.Quaternion();
+const ease = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
+const damp = (a, b, l, dt) => lerp(a, b, 1 - Math.exp(-l * dt));
 
-// 两段骨 IK：从 a 出发够到 target，pole 指定中间关节弯曲方向；结果写入 mid / end
-function solve2(a, target, l1, l2, pole, mid, end) {
+function frame(out, pos, yDir, zRef) {
+  _y.copy(yDir).normalize();
+  _z.copy(zRef).addScaledVector(_y, -zRef.dot(_y));
+  if (_z.lengthSq() < 1e-8) _z.set(0, 0, 1).addScaledVector(_y, -_y.z);
+  _z.normalize();
+  _x.crossVectors(_y, _z);
+  return out.makeBasis(_x, _y, _z).setPosition(pos);
+}
+const vec = (a) => V(a[0], a[1], a[2]);
+const sub = (a, b) => vec(a).sub(vec(b));
+
+const REST_INV = (() => {
+  const R = REST;
+  const F = [];
+  const put = (n, p, y, z) => { F[B[n]] = frame(new THREE.Matrix4(), vec(p), y, z).invert(); };
+  put('pelvis', R.hipC, UP, BACK);
+  put('spine', R.base, sub(R.mid, R.base), BACK);
+  put('chest', R.mid, sub(R.chest, R.mid), BACK);
+  put('neck', R.chest, sub(R.head, R.chest), BACK);
+  ['L', 'R'].forEach((s, i) => {
+    put(`uarm${s}`, R.sh[i], sub(R.el[i], R.sh[i]), BACK);
+    put(`farm${s}`, R.el[i], sub(R.hd[i], R.el[i]), BACK);
+    put(`hand${s}`, R.hd[i], sub(R.hd[i], R.el[i]), FWD);
+    put(`thigh${s}`, R.hip[i], sub(R.kn[i], R.hip[i]), FWD);
+    put(`shin${s}`, R.kn[i], sub(R.an[i], R.kn[i]), FWD);
+    put(`foot${s}`, R.an[i], UP, BACK);
+  });
+  return F;
+})();
+
+// 两段骨 IK；bend 输出关节弯曲方向
+function solve2(a, target, l1, l2, pole, mid, end, bend) {
   _d.subVectors(target, a);
   let dist = _d.length();
-  const maxLen = l1 + l2 - 0.001;
-  const minLen = Math.abs(l1 - l2) + 0.02;
-  dist = clamp(dist, minLen, maxLen);
+  dist = clamp(dist, Math.abs(l1 - l2) + 0.05, l1 + l2 - 0.002);
   _d.normalize();
   end.copy(a).addScaledVector(_d, dist);
   const ca = (l1 * l1 - l2 * l2 + dist * dist) / (2 * dist);
@@ -34,376 +59,327 @@ function solve2(a, target, l1, l2, pole, mid, end) {
   _p.copy(pole).addScaledVector(_d, -pole.dot(_d));
   if (_p.lengthSq() < 1e-6) _p.set(0, 0, 1);
   _p.normalize();
+  bend.copy(_p);
   mid.copy(a).addScaledVector(_d, ca).addScaledVector(_p, h);
 }
 
-function place(mesh, a, b) {
-  mesh.position.copy(a).add(b).multiplyScalar(0.5);
-  _t.subVectors(b, a).normalize();
-  mesh.quaternion.setFromUnitVectors(UP, _t);
-}
-
-// 用 "上" 与 "前" 方向构建朝向
-function orient(obj, up, fwd) {
-  _y.copy(up).normalize();
-  _z.copy(fwd).multiplyScalar(-1);
-  _z.addScaledVector(_y, -_z.dot(_y)).normalize();
-  _x.crossVectors(_y, _z).normalize();
-  _m.makeBasis(_x, _y, _z);
-  obj.quaternion.setFromRotationMatrix(_m);
-}
-
-const ease = (t) => t * t * (3 - 2 * t);
-
 export class Rider {
-  constructor({ jacket = 0x1c1f26, stripe = 0xffffff, helmet = 0xffc629, helmetStripe = 0x16181c, pants = null, cop = false } = {}) {
+  constructor(o = {}) {
+    const look = o.look || {};
+    const cop = !!o.cop;
     this.root = new THREE.Group();
     this.root.name = 'rider';
-    const jacketMat = cloth(jacket, 0.55);
-    const stripeMat = cloth(stripe, 0.5);
-    const pantsMat = pants != null ? cloth(pants, 0.8) : MAT.denim;
-    const helmetMat = paint(helmet, { metal: 0.25, rough: 0.25 });
-    const helmetStripeMat = paint(helmetStripe, { metal: 0.25, rough: 0.3 });
-    const glove = MAT.leather;
+    const build = look.build || 'normal';
+    this.geoHi = bodyGeometry(build, 0);
+    this.geoLo = bodyGeometry(build, 1);
+    this.outfit = outfitMaterial({
+      jacket: o.jacket ?? 0x1c1f26, stripe: o.stripe ?? 0xffffff, pants: o.pants ?? 0x222a38, glove: look.glove, skin: look.face && look.face.skin,
+      style: cop ? 3 : look.style ?? 0, emblem: cop ? '公路警察' : look.emblem, sub: cop ? 'HIGHWAY' : look.sub, ink: look.ink,
+    });
+    this.body = new THREE.SkinnedMesh(this.geoHi, this.outfit);
+    this.body.castShadow = true;
+    this.body.receiveShadow = true;
+    this.body.frustumCulled = false;
+    this.skel = new DirectSkeleton();
+    this.body.bindMode = 'detached';
+    this.body.bind(this.skel, new THREE.Matrix4());
+    this.root.add(this.body);
 
-    const add = (geo, mat) => {
-      const m = new THREE.Mesh(geo, mat);
-      m.castShadow = true;
-      this.root.add(m);
-      return m;
-    };
-
-    // 躯干：略扁的锥柱
-    const torsoGeo = new THREE.CylinderGeometry(0.19, 0.15, 0.5, 12);
-    torsoGeo.scale(1, 1, 0.72);
-    this.torso = add(torsoGeo, jacketMat);
-    const chestStripe = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.46, 0.02), stripeMat);
-    chestStripe.position.set(0, 0, 0.1);
-    this.torso.add(chestStripe);
-    const backStripe = chestStripe.clone();
-    backStripe.position.set(0, 0, -0.1);
-    this.torso.add(backStripe);
-    if (cop) {
-      const badge = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.07, 0.02), MAT.gold);
-      badge.position.set(0.08, 0.12, -0.105);
-      this.torso.add(badge);
-      const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.155, 0.05, 12), MAT.leather);
-      belt.scale.z = 0.72;
-      belt.position.y = -0.24;
-      this.torso.add(belt);
-    }
-    this.pelvis = add(new THREE.BoxGeometry(0.3, 0.16, 0.22), pantsMat);
-    this.shoulders = [add(new THREE.SphereGeometry(0.085, 10, 8), jacketMat), add(new THREE.SphereGeometry(0.085, 10, 8), jacketMat)];
-
-    // 头盔：球体 + 面罩 + 条纹
-    this.head = new THREE.Group();
+    this.head = buildHead(cop
+      ? { gear: 'open', helmet: o.helmet, helmetStripe: o.helmetStripe, pattern: 0, face: { skin: 0xc48a66, glasses: 'gold', beard: 'mustache', hairColor: 0x2a1c12, jaw: 1.1, ...(look.face || {}) } }
+      : { gear: 'full', pattern: 0, ...look, helmet: o.helmet, helmetStripe: o.helmetStripe }, look.hi);
     this.root.add(this.head);
-    const shell = new THREE.Mesh(new THREE.SphereGeometry(0.155, 18, 14), helmetMat);
-    shell.scale.set(1, 1.04, 1.12);
-    shell.castShadow = true;
-    const visor = new THREE.Mesh(new THREE.SphereGeometry(0.158, 18, 10, Math.PI * 1.2, Math.PI * 0.6, Math.PI * 0.32, Math.PI * 0.3), MAT.visor);
-    visor.scale.set(1.01, 1.05, 1.13);
-    const chin = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 8, 0, Math.PI * 2, Math.PI * 0.55, Math.PI * 0.35), helmetMat);
-    chin.position.set(0, -0.02, -0.03);
-    chin.scale.set(1.05, 1, 1.2);
-    const hstripe = new THREE.Mesh(new THREE.TorusGeometry(0.157, 0.018, 6, 24, Math.PI), helmetStripeMat);
-    hstripe.rotation.y = Math.PI / 2;
-    hstripe.scale.set(1.12, 1.04, 1);
-    this.head.add(shell, visor, chin, hstripe);
-    if (cop) {
-      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.03, 0.02), MAT.gold);
-      lamp.position.set(0, 0.07, -0.17);
-      this.head.add(lamp);
-    }
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.06, 0.1, 8), MAT.leather);
-    this.neck = neck;
-    this.root.add(neck);
 
-    // 四肢
-    this.upper = [add(new THREE.CapsuleGeometry(0.058, L_UPPER - 0.08, 4, 10), jacketMat), add(new THREE.CapsuleGeometry(0.058, L_UPPER - 0.08, 4, 10), jacketMat)];
-    this.fore = [add(new THREE.CapsuleGeometry(0.05, L_FORE - 0.06, 4, 10), jacketMat), add(new THREE.CapsuleGeometry(0.05, L_FORE - 0.06, 4, 10), jacketMat)];
-    this.hands = [add(new THREE.SphereGeometry(0.062, 10, 8), glove), add(new THREE.SphereGeometry(0.062, 10, 8), glove)];
-    this.thigh = [add(new THREE.CapsuleGeometry(0.078, L_THIGH - 0.12, 4, 10), pantsMat), add(new THREE.CapsuleGeometry(0.078, L_THIGH - 0.12, 4, 10), pantsMat)];
-    this.shin = [add(new THREE.CapsuleGeometry(0.062, L_SHIN - 0.1, 4, 10), pantsMat), add(new THREE.CapsuleGeometry(0.062, L_SHIN - 0.1, 4, 10), pantsMat)];
-    this.knees = [add(new THREE.SphereGeometry(0.07, 8, 6), MAT.leather), add(new THREE.SphereGeometry(0.07, 8, 6), MAT.leather)];
-    const bootGeo = new THREE.BoxGeometry(0.11, 0.13, 0.27);
-    bootGeo.translate(0, 0.02, -0.06);
-    this.boots = [add(bootGeo, MAT.leather), add(bootGeo.clone(), MAT.leather)];
-
-    // 关节缓存
-    this.j = {
-      base: v(), chest: v(), neck: v(), headC: v(),
-      sh: [v(), v()], el: [v(), v()], hd: [v(), v()],
-      hip: [v(), v()], kn: [v(), v()], an: [v(), v()],
-    };
+    const J = { base: V(), mid: V(), chest: V(), headC: V(), dir1: V(), dir2: V(), right: V(1), back: V(), hipR: V(1) };
+    for (const k of ['sh', 'el', 'hd', 'hip', 'kn', 'an', 'ab', 'lb']) J[k] = [V(), V()];
+    this.j = J;
     this.pose = {
-      tuck: 0.4, bodyLean: 0, look: 0,
-      hand: [v(), v()], foot: [v(), v()],
-      handPole: [new THREE.Vector3(-1, -0.7, 0.6), new THREE.Vector3(1, -0.7, 0.6)],
-      footPole: [new THREE.Vector3(-0.35, 0.3, -1), new THREE.Vector3(0.35, 0.3, -1)],
+      tuck: 0.4, bodyLean: 0, look: 0, twist: 0, nod: 0, tilt: 0, lift: 0,
+      hand: [V(), V()], foot: [V(), V()], grip: [1, 1], footPitch: [0, 0],
+      handPole: [V(-0.9, -0.5, 0.75), V(0.9, -0.5, 0.75)], footPole: [V(-0.3, 0.35, -1), V(0.3, 0.35, -1)],
     };
+    this.frames = BONES.map(() => new THREE.Matrix4());
 
-    // 武器
     this.weaponGroup = new THREE.Group();
     this.root.add(this.weaponGroup);
-    this.weapons = buildWeapons();
-    for (const w of this.weapons) if (w) this.weaponGroup.add(w);
-    this.weaponId = 0;
-    this.weaponSide = 1;
+    this.weapons = [];
+    this.weaponDir = V(0, 1, 0);
     this.setWeapon(0);
+    this.anim = { swing: null, kick: null, windup: 0, windSide: 1, hurt: 0, hurtSide: 1, cheer: 0, taunt: 0, t: Math.random() * 10, speed: 0 };
+  }
 
-    this.anim = { swing: null, kick: null, windup: 0, windSide: 1, hurt: 0, cheer: 0, t: 0 };
+  setLod(l) {
+    const g = l ? this.geoLo : this.geoHi;
+    if (this.body.geometry !== g) this.body.geometry = g;
   }
 
   setWeapon(id) {
     this.weaponId = id;
+    if (id > 0 && !this.weapons[id]) {
+      const w = WEAPON_BUILDERS[id]();
+      w.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+      // 铁链在身体坐标系模拟，其他武器随手
+      if (w.userData.chain) this.root.add(w); else this.weaponGroup.add(w);
+      this.weapons[id] = w;
+    }
     this.weapons.forEach((w, i) => { if (w) w.visible = i === id; });
   }
 
   swing(side, dur = 0.34, heavy = false) {
-    this.anim.swing = { t: 0, dur: heavy ? dur * 1.35 : dur, side: side >= 0 ? 1 : -1, heavy };
+    this.anim.swing = { t: 0, dur: heavy ? dur * 1.45 : dur * 1.1, side: side >= 0 ? 1 : -1, heavy, kind: Math.random() < 0.5 ? 0 : 1 };
     this.anim.windup = 0;
   }
 
   kick(side) {
-    this.anim.kick = { t: 0, dur: 0.42, side: side >= 0 ? 1 : -1 };
+    this.anim.kick = { t: 0, dur: 0.46, side: side >= 0 ? 1 : -1 };
   }
 
-  hurt() {
-    this.anim.hurt = 0.45;
+  hurt(side = 1) {
+    this.anim.hurt = 0.5;
+    this.anim.hurtSide = side;
   }
 
   cheer() {
-    this.anim.cheer = 0.9;
+    this.anim.cheer = 1.0;
   }
 
-  // 骑行姿态：anchors 为车把/脚踏/座位在车身坐标中的位置
+  // 骑行姿态
   updateRide(dt, anchors, lean, extra = {}) {
     const P = this.pose;
     const A = this.anim;
     A.t += dt;
     const seat = anchors.seat;
-    P.tuck = damp(P.tuck, anchors.tuck + (extra.tuckBoost || 0), 8, dt);
-    const hurtWobble = A.hurt > 0 ? Math.sin(A.hurt * 40) * A.hurt * 0.5 : 0;
+    const sp = extra.speed ?? 20;
     A.hurt = Math.max(0, A.hurt - dt);
-    P.bodyLean = damp(P.bodyLean, lean * 0.55 + hurtWobble, 10, dt);
-    P.look = damp(P.look, extra.look || 0, 6, dt);
-    this.root.position.set(seat[0] + P.bodyLean * 0.09, seat[1], seat[2]);
+    const hw = A.hurt > 0 ? Math.sin((0.5 - A.hurt) * 16) * A.hurt * 1.1 * A.hurtSide : 0;
+    P.tuck = damp(P.tuck, anchors.tuck + (extra.tuckBoost || 0) + (A.hurt > 0 ? -0.15 : 0), 7, dt);
+    P.bodyLean = damp(P.bodyLean, lean * 0.62 + hw, 11, dt);
+    P.look = damp(P.look, (extra.look || 0) + lean * 0.35, 7, dt);
+    P.twist = damp(P.twist, lean * 0.18, 9, dt);
+    P.tilt = damp(P.tilt, -lean * 0.55 + hw * 0.5, 8, dt);
+    P.nod = 0;
+    P.lift = damp(P.lift, extra.stand || 0, 9, dt);
+    const buzz = Math.sin(A.t * 47) * 0.0016 * Math.min(1, sp / 30);
+    // 入弯时身体向内侧挂出
+    this.root.position.set(seat[0] + P.bodyLean * 0.11, seat[1] - 0.045 + buzz + P.lift * 0.14, seat[2] - P.lift * 0.05);
     this.root.quaternion.identity();
-
+    const rx = this.root.position.x; const ry = this.root.position.y; const rz = this.root.position.z;
     for (let i = 0; i < 2; i += 1) {
       const g = anchors.grips[i];
-      P.hand[i].set(g[0] - seat[0], g[1] - seat[1], g[2] - seat[2]);
+      P.hand[i].set(g[0] - rx, g[1] - ry + 0.045, g[2] - rz + 0.078);
+      P.grip[i] = 1;
       const pg = anchors.pegs[i];
-      P.foot[i].set(pg[0] - seat[0], pg[1] - seat[1] + 0.06, pg[2] - seat[2] + 0.02);
+      P.foot[i].set(pg[0] - rx, pg[1] - ry + 0.095, pg[2] - rz + 0.055);
+      P.footPitch[i] = anchors.footPitch ?? 0.18;
     }
-    // 出拳 / 挥武器
+    if (anchors.tuck < 0.12) { P.handPole[0].set(-0.8, -0.9, 0.35); P.handPole[1].set(0.8, -0.9, 0.35); } else { P.handPole[0].set(-1, -0.55, 0.6); P.handPole[1].set(1, -0.55, 0.6); }
+    P.footPole[0].set(-0.32 - Math.max(0, -lean) * 0.7, 0.35, -1);
+    P.footPole[1].set(0.32 + Math.max(0, lean) * 0.7, 0.35, -1);
+
     if (A.swing) {
       const s = A.swing;
       s.t += dt;
       const k = s.t / s.dur;
       const i = s.side > 0 ? 1 : 0;
-      const wind = _t.set(s.side * 0.3, 0.78, 0.28);
-      const hit = _p.set(s.side * 1.0, 0.42, -0.25);
+      const armed = this.weaponId > 0;
+      const wind = armed ? _t.set(s.side * 0.34, 0.86 + (s.heavy ? 0.08 : 0), 0.3) : _t.set(s.side * 0.26, 0.5, 0.2);
+      const hit = armed ? _u.set(s.side * 0.72, s.kind && !s.heavy ? 0.62 : 0.4, -0.16) : _u.set(s.side * 0.78, 0.6, -0.12);
+      const thru = _w.set(s.side * 0.5, 0.12, -0.42);
+      const grip = P.hand[i].clone();
       const h = P.hand[i];
-      const grip = h.clone();
-      if (k < 0.38) h.lerpVectors(grip, wind, ease(k / 0.38));
-      else if (k < 0.62) h.lerpVectors(wind, hit, ease((k - 0.38) / 0.24));
-      else h.lerpVectors(hit, grip, ease(clamp((k - 0.62) / 0.38, 0, 1)));
-      P.look = s.side * 0.6;
-      P.bodyLean += s.side * 0.25 * Math.sin(clamp(k, 0, 1) * Math.PI);
+      if (k < 0.34) h.lerpVectors(grip, wind, ease(k / 0.34));
+      else if (k < 0.52) h.lerpVectors(wind, hit, ((k - 0.34) / 0.18) ** 1.6);
+      else if (k < 0.7 && armed) h.lerpVectors(hit, thru, ease((k - 0.52) / 0.18));
+      else h.lerpVectors(armed ? thru : hit, grip, ease((k - 0.7) / 0.3));
+      P.grip[i] = k > 0.93 ? 1 : 0;
+      P.look = lerp(P.look, s.side * 0.95, 0.35);
+      const tw = k < 0.36 ? -ease(k / 0.36) : k < 0.56 ? lerp(-1, 1, (k - 0.36) / 0.2) : 1 - ease((k - 0.56) / 0.44);
+      P.twist += s.side * tw * (s.heavy ? 0.75 : 0.5);
+      P.bodyLean += s.side * 0.3 * Math.sin(clamp(k, 0, 1) * Math.PI);
+      P.lift = Math.max(P.lift, Math.sin(clamp(k, 0, 1) * Math.PI) * (s.heavy ? 0.9 : 0.45));
       if (s.t >= s.dur) A.swing = null;
     } else if (A.windup > 0) {
       const i = A.windSide > 0 ? 1 : 0;
-      P.hand[i].lerp(_t.set(A.windSide * 0.28, 0.82, 0.3), clamp(A.windup * 3, 0, 1));
-      P.look = A.windSide * 0.5;
+      const k = ease(clamp(A.windup * 3.4, 0, 1));
+      P.hand[i].lerp(this.weaponId > 0 ? _t.set(A.windSide * 0.34, 0.9, 0.3) : _t.set(A.windSide * 0.3, 0.52, 0.24), k);
+      P.grip[i] = 0;
+      P.look = lerp(P.look, A.windSide * 0.9, 0.3);
+      P.twist -= A.windSide * 0.55 * k;
+      P.lift = Math.max(P.lift, k * 0.4);
     } else if (A.cheer > 0) {
       A.cheer -= dt;
-      const k = Math.sin(clamp(A.cheer / 0.9, 0, 1) * Math.PI);
-      P.hand[0].lerp(_t.set(-0.25, 1.05, -0.05 + Math.sin(A.t * 20) * 0.05), k);
+      const k = ease(Math.sin(clamp(A.cheer, 0, 1) * Math.PI) * 1.4);
+      P.hand[0].lerp(_t.set(-0.3, 1.02 + Math.sin(A.t * 18) * 0.05, -0.05), k);
+      if (k > 0.1) P.grip[0] = 0;
+      P.nod = k * 0.15;
     }
     if (A.kick) {
       const kk = A.kick;
       kk.t += dt;
-      const k = Math.sin(clamp(kk.t / kk.dur, 0, 1) * Math.PI);
+      const k0 = kk.t / kk.dur;
       const i = kk.side > 0 ? 1 : 0;
-      P.foot[i].lerp(_t.set(kk.side * 0.95, -0.2, -0.05), k);
-      P.bodyLean -= kk.side * 0.2 * k;
+      const k = k0 < 0.3 ? ease(k0 / 0.3) * 0.35 : k0 < 0.5 ? lerp(0.35, 1, (k0 - 0.3) / 0.2) : 1 - ease((k0 - 0.5) / 0.5);
+      if (k0 < 0.3) P.foot[i].lerp(_t.set(kk.side * 0.34, -0.12, -0.12), ease(k0 / 0.3));
+      else P.foot[i].lerp(_t.set(kk.side * 0.92, -0.06, -0.02), k);
+      P.footPitch[i] = lerp(P.footPitch[i], -0.5, k);
+      P.bodyLean -= kk.side * 0.36 * k;
+      P.look = lerp(P.look, kk.side * 0.9, 0.3);
       if (kk.t >= kk.dur) A.kick = null;
     }
-    this.solve();
+    // 迎风的辫子
+    if (this.head.userData.tail) this.head.userData.tail.rotation.x = -clamp(sp / 34, 0, 1.25) + Math.sin(A.t * 13) * 0.12;
+    this.solve(dt, sp);
   }
 
-  // 自由姿态：mode = tumble / lie / run / stand；root 的位置旋转由外部设定
-  updateFree(dt, mode, phase) {
+  // 自由姿态。mode: tumble / lie / getup / run / stand / 剧情站姿（idle, cross, hips, point, fist, phone, sit）
+  updateFree(dt, mode, phase = 0) {
     const P = this.pose;
     const A = this.anim;
     A.t += dt;
-    A.swing = null;
-    A.kick = null;
-    A.windup = 0;
+    const t = A.t;
+    if (mode !== 'idle') { A.swing = null; A.kick = null; A.windup = 0; }
+    P.grip[0] = 0; P.grip[1] = 0; P.lift = 0; P.nod = 0; P.tilt = 0; P.twist = 0;
+    P.footPitch[0] = 0; P.footPitch[1] = 0;
+    P.handPole[0].set(-0.6, -0.4, 1); P.handPole[1].set(0.6, -0.4, 1);
+    P.footPole[0].set(-0.2, 0.2, -1); P.footPole[1].set(0.2, 0.2, -1);
+    const br = Math.sin(t * 1.7) * 0.006;
     if (mode === 'tumble') {
-      P.tuck = 0.2;
-      P.bodyLean = Math.sin(A.t * 9) * 0.3;
+      P.tuck = 0.55 + Math.sin(t * 7) * 0.5;
+      P.bodyLean = Math.sin(t * 9) * 0.4;
+      P.twist = Math.sin(t * 11) * 0.5;
+      P.tilt = Math.sin(t * 8) * 0.4;
       for (let i = 0; i < 2; i += 1) {
         const s = i ? 1 : -1;
-        P.hand[i].set(s * (0.62 + Math.sin(A.t * 13 + i) * 0.1), 0.62 + Math.cos(A.t * 11 + i * 2) * 0.25, Math.sin(A.t * 10 + i) * 0.2);
-        P.foot[i].set(s * 0.35, -0.72 + Math.sin(A.t * 12 + i) * 0.12, Math.cos(A.t * 9 + i) * 0.35);
+        P.hand[i].set(s * (0.52 + Math.sin(t * 13 + i) * 0.15), 0.6 + Math.cos(t * 11 + i * 2) * 0.32, -0.2 + Math.sin(t * 10 + i) * 0.35);
+        P.foot[i].set(s * (0.22 + 0.12 * Math.sin(t * 6 + i)), -0.66 + Math.sin(t * 12 + i * 2) * 0.18, Math.cos(t * 9 + i * 2.2) * 0.45);
+        P.footPitch[i] = 0.5;
       }
     } else if (mode === 'lie') {
-      P.tuck = 0.05;
-      P.bodyLean = 0;
-      P.hand[0].set(-0.5, 0.25, 0.08);
-      P.hand[1].set(0.52, 0.3, -0.04);
-      P.foot[0].set(-0.22, -0.8, 0.12);
-      P.foot[1].set(0.28, -0.78, -0.12);
+      P.tuck = 0.03; P.bodyLean = 0.1; P.look = 0.5; P.twist = 0.12;
+      P.hand[0].set(-0.55, 0.3, 0.1); P.hand[1].set(0.42, 0.72, 0.02);
+      P.foot[0].set(-0.26, -0.8, 0.06); P.foot[1].set(0.2, -0.6, -0.2);
+      P.footPitch[0] = 0.6; P.footPitch[1] = 0.4;
     } else if (mode === 'run') {
-      const ph = phase;
-      P.tuck = 0.18;
-      P.bodyLean = 0;
+      const w = Math.sin(phase);
+      P.tuck = 0.3; P.bodyLean = 0; P.twist = w * 0.22; P.look = 0;
       for (let i = 0; i < 2; i += 1) {
         const s = i ? 1 : -1;
-        const w = Math.sin(ph + i * Math.PI);
-        P.foot[i].set(s * 0.12, -0.82 + Math.max(0, w) * 0.22, -w * 0.38);
-        P.hand[i].set(s * 0.28, 0.28, w * 0.3);
+        const a = Math.sin(phase + i * Math.PI);
+        const c = Math.cos(phase + i * Math.PI);
+        P.foot[i].set(s * 0.09, -0.86 + Math.max(0, c) * 0.34, -a * 0.42 + 0.02);
+        P.footPitch[i] = c > 0 ? c * 0.9 : -0.1;
+        P.hand[i].set(s * 0.24, 0.27 + a * 0.14, -0.1 + a * 0.32);
+        P.handPole[i].set(s * 0.5, -0.4, 1);
       }
     } else {
-      P.tuck = 0.05;
-      P.bodyLean = 0;
-      P.hand[0].set(-0.3, 0.1, -0.05);
-      P.hand[1].set(0.3, 0.1, -0.05);
-      P.foot[0].set(-0.12, -0.84, 0);
-      P.foot[1].set(0.12, -0.84, 0);
+      // 站姿
+      P.tuck = 0.04 + br; P.bodyLean = 0.03 * Math.sin(t * 0.6); P.look = Math.sin(t * 0.43) * 0.12; P.nod = Math.sin(t * 0.9) * 0.03;
+      P.foot[0].set(-0.15, -0.865, 0.03); P.foot[1].set(0.17, -0.865, 0.0);
+      P.hand[0].set(-0.3, 0.0, -0.04 + br); P.hand[1].set(0.3, 0.0, -0.04 - br);
+      if (mode === 'cross') {
+        P.hand[0].set(0.13, 0.335 + br, -0.185); P.hand[1].set(-0.12, 0.29 + br, -0.2);
+        P.handPole[0].set(-1, -0.7, -0.1); P.handPole[1].set(1, -0.7, -0.1);
+      } else if (mode === 'hips') {
+        P.hand[0].set(-0.19, 0.08, -0.03); P.hand[1].set(0.19, 0.08, -0.03); P.handPole[0].set(-1, 0.2, 0.5); P.handPole[1].set(1, 0.2, 0.5);
+        P.bodyLean = 0.06;
+      } else if (mode === 'point') {
+        P.hand[1].set(0.2 + Math.sin(t * 2) * 0.02, 0.52, -0.62); P.twist = -0.25; P.tuck = 0.14; P.hand[0].set(-0.26, 0.04, 0.05);
+      } else if (mode === 'fist') {
+        P.hand[0].set(-0.16, 0.36 + Math.sin(t * 5) * 0.012, -0.32); P.hand[1].set(0.17, 0.42 - Math.sin(t * 5) * 0.012, -0.27); P.tuck = 0.18; P.foot[0].set(-0.17, -0.85, -0.16); P.foot[1].set(0.2, -0.85, 0.16); P.twist = 0.25;
+        P.handPole[0].set(-0.6, -1, 0.2); P.handPole[1].set(0.6, -1, 0.2);
+      } else if (mode === 'phone') {
+        P.hand[1].set(0.14, 0.62, -0.1); P.handPole[1].set(1, -0.8, -0.1); P.tilt = 0.18; P.hand[0].set(-0.17, 0.1, -0.05);
+      } else if (mode === 'weapon') {
+        P.hand[1].set(0.3, 0.2, -0.16); P.handPole[1].set(0.9, -0.4, 0.6); P.look = 0.1; P.hand[0].set(-0.27, 0.02, -0.05);
+      }
     }
-    this.solve();
+    this.solve(dt, 0);
   }
 
-  solve() {
+  solve(dt, sp) {
     const P = this.pose;
     const J = this.j;
-    const tuck = P.tuck;
-    const bl = P.bodyLean;
-    // 脊柱方向：前倾 tuck、侧倾 bodyLean
-    const sd = _d.set(0, Math.cos(tuck), -Math.sin(tuck));
-    sd.applyAxisAngle(_z.set(0, 0, 1), -bl * 0.45);
-    const dir = sd.clone();
-    const right = new THREE.Vector3(1, 0, 0).applyAxisAngle(_z.set(0, 0, 1), -bl * 0.45);
+    const roll = -P.bodyLean * 0.5;
+    const a1 = P.tuck * 0.72 - (P.tuck > 0.5 ? 0.02 : 0);
+    const a2 = P.tuck * 1.32;
+    J.dir1.set(0, Math.cos(a1), -Math.sin(a1)).applyAxisAngle(BACK, roll);
+    J.dir2.set(0, Math.cos(a2), -Math.sin(a2)).applyAxisAngle(BACK, roll * 1.25);
     J.base.set(0, 0.07, 0.02);
-    J.chest.copy(J.base).addScaledVector(dir, 0.46);
-    J.neck.copy(J.chest).addScaledVector(dir, 0.08);
-    // 头部保持看向前方
-    J.headC.copy(J.neck).add(_t.set(Math.sin(P.look) * 0.04, 0.12, -0.06));
+    J.mid.copy(J.base).addScaledVector(J.dir1, 0.22);
+    J.chest.copy(J.mid).addScaledVector(J.dir2, 0.24);
+    J.right.set(1, 0, 0).applyAxisAngle(BACK, roll * 1.25).applyAxisAngle(J.dir2, -P.twist);
+    J.hipR.set(1, 0, 0).applyAxisAngle(BACK, roll * 0.3);
+    // 头：沿颈前伸并始终看向前方
+    J.headC.copy(J.chest).addScaledVector(J.dir2, 0.085).add(_t.set(Math.sin(P.look) * 0.012 + roll * -0.05, 0.128, -0.028 - P.tuck * 0.03));
     for (let i = 0; i < 2; i += 1) {
       const s = i ? 1 : -1;
-      J.sh[i].copy(J.chest).addScaledVector(right, s * 0.2).addScaledVector(dir, -0.02);
-      J.hip[i].set(s * 0.11, 0, 0.03);
-      solve2(J.sh[i], P.hand[i], L_UPPER, L_FORE, P.handPole[i], J.el[i], J.hd[i]);
-      solve2(J.hip[i], P.foot[i], L_THIGH, L_SHIN, P.footPole[i], J.kn[i], J.an[i]);
+      J.sh[i].copy(J.chest).addScaledVector(J.right, s * 0.19).addScaledVector(J.dir2, -0.02);
+      _t.subVectors(P.hand[i], J.sh[i]);
+      J.sh[i].addScaledVector(_t, 0.055 * clamp(_t.length() / 0.5, 0, 1));
+      J.hip[i].copy(J.hipR).multiplyScalar(s * 0.1).add(_u.set(0, 0, 0.03));
+      solve2(J.sh[i], P.hand[i], L_UPPER, L_FORE, P.handPole[i], J.el[i], J.hd[i], J.ab[i]);
+      solve2(J.hip[i], P.foot[i], L_THIGH, L_SHIN, P.footPole[i], J.kn[i], J.an[i], J.lb[i]);
     }
-    // 摆放网格
-    place(this.torso, J.base, J.chest);
-    orient(this.torso, _t.subVectors(J.chest, J.base), _p.set(0, 0, -1));
-    this.pelvis.position.set(0, 0.02, 0.03);
-    this.pelvis.rotation.set(-tuck * 0.3, 0, 0);
-    place(this.neck, J.chest, J.headC);
+    const F = this.frames;
+    J.back.crossVectors(J.right, J.dir2);
+    frame(F[B.pelvis], _t.set(0, 0, 0.03), _u.set(0, Math.cos(P.tuck * 0.42), -Math.sin(P.tuck * 0.42)).applyAxisAngle(BACK, roll * 0.4), BACK);
+    frame(F[B.spine], J.base, J.dir1, _u.set(0, 0, 1));
+    frame(F[B.chest], J.mid, J.dir2, J.back);
+    frame(F[B.neck], J.chest, _u.subVectors(J.headC, J.chest), J.back);
+    const names = ['L', 'R'];
+    // 头
     this.head.position.copy(J.headC);
-    this.head.rotation.set(-0.1 + tuck * 0.35, -P.look, 0);
-    for (let i = 0; i < 2; i += 1) {
-      this.shoulders[i].position.copy(J.sh[i]);
-      place(this.upper[i], J.sh[i], J.el[i]);
-      place(this.fore[i], J.el[i], J.hd[i]);
-      this.hands[i].position.copy(J.hd[i]);
-      place(this.thigh[i], J.hip[i], J.kn[i]);
-      place(this.shin[i], J.kn[i], J.an[i]);
-      this.knees[i].position.copy(J.kn[i]);
-      this.boots[i].position.copy(J.an[i]);
-      orient(this.boots[i], _t.subVectors(J.kn[i], J.an[i]).lerp(UP, 0.6), _p.set(0, 0, -1));
-    }
-    // 武器握在右手；挥击时指向前臂方向，平时斜扛在肩上
-    const wi = this.anim.swing ? (this.anim.swing.side > 0 ? 1 : 0) : this.anim.windup > 0 ? (this.anim.windSide > 0 ? 1 : 0) : 1;
-    this.weaponGroup.position.copy(J.hd[wi]);
-    const fore = _t.subVectors(J.hd[wi], J.el[wi]).normalize();
-    const rest = _p.set(wi ? 0.25 : -0.25, 0.75, 0.6).normalize();
+    this.head.rotation.set(-0.06 - P.nod + Math.min(0.32, P.tuck * 0.3), -P.look, P.tilt * 0.8, 'YXZ');
+    // 武器方向
+    const A = this.anim;
+    const wi = A.swing ? (A.swing.side > 0 ? 1 : 0) : A.windup > 0 ? (A.windSide > 0 ? 1 : 0) : 1;
     let k = 0;
-    if (this.anim.swing) k = Math.sin(clamp(this.anim.swing.t / this.anim.swing.dur, 0, 1) * Math.PI);
-    else if (this.anim.windup > 0) k = 0.2;
-    fore.lerp(rest, 1 - k).normalize();
-    this.weaponGroup.quaternion.setFromUnitVectors(UP, fore);
+    if (A.swing) { const q = A.swing.t / A.swing.dur; k = q < 0.34 ? 0 : q < 0.52 ? ease((q - 0.34) / 0.14) : 1 - ease((q - 0.7) / 0.3); }
+    _w.subVectors(J.hd[wi], J.el[wi]).normalize(); // 前臂方向
+    if (P.grip[wi]) this.weaponDir.set(wi ? 0.22 : -0.22, 0.72, 0.66).normalize();
+    else this.weaponDir.set(wi ? 0.25 : -0.25, 0.85, 0.45).normalize().lerp(_w, k * 0.86).normalize();
+    for (let i = 0; i < 2; i += 1) {
+      const n = names[i];
+      frame(F[B[`uarm${n}`]], J.sh[i], _u.subVectors(J.el[i], J.sh[i]), J.ab[i]);
+      const fd = _d.subVectors(J.hd[i], J.el[i]).normalize();
+      frame(F[B[`farm${n}`]], J.el[i], fd, J.ab[i]);
+      // 手：握把时拇指朝内；握武器时手轴对齐武器
+      const hx = _u;
+      if (P.grip[i] && !(i === wi && this.weaponId > 0 && A.swing)) hx.set(-1, 0, 0);
+      else if (i === wi && this.weaponId > 0) hx.copy(this.weaponDir).multiplyScalar(i ? 1 : -1);
+      else hx.set(i ? -0.25 : 0.25, i ? 1 : -1, -0.2);
+      hx.addScaledVector(fd, -hx.dot(fd)).normalize();
+      _z.crossVectors(hx, fd);
+      F[B[`hand${n}`]].makeBasis(hx, fd, _z).setPosition(J.hd[i]);
+      frame(F[B[`thigh${n}`]], J.hip[i], _t.subVectors(J.kn[i], J.hip[i]), J.lb[i]);
+      frame(F[B[`shin${n}`]], J.kn[i], _t.subVectors(J.an[i], J.kn[i]), J.lb[i]);
+      const fp = P.footPitch[i];
+      frame(F[B[`foot${n}`]], J.an[i], _t.set((i ? 0.06 : -0.06), Math.cos(fp), Math.sin(fp)), _p.set(i ? -0.16 : 0.16, 0, 1));
+    }
+    const out = this.skel.boneMatrices;
+    for (let i = 0; i < F.length; i += 1) _m.multiplyMatrices(F[i], REST_INV[i]).toArray(out, i * 16);
+
+    // 握点：手骨局部 (0, .08, .032)
+    const hb = F[B[wi ? 'handR' : 'handL']];
+    this.weaponGroup.position.set(0, 0.08, 0.032).applyMatrix4(hb);
+    _q.setFromUnitVectors(UP, this.weaponDir);
+    this.weaponGroup.quaternion.copy(_q);
+    const w = this.weapons[this.weaponId];
+    if (w && w.userData.chain) {
+      const idle = !A.swing && A.windup <= 0;
+      updateChain(w, dt, this.weaponGroup.position, idle ? _w.set(wi ? 0.3 : -0.3, -0.8, 0.5).normalize() : this.weaponDir, idle ? 0.02 : 0.25 + k * 0.6, 2 + sp * 0.5);
+    }
   }
 
-  // 武器尖端的世界坐标（用于命中火花）
+  // 武器尖端世界坐标（命中火花）
   weaponTip(out) {
     const w = this.weapons[this.weaponId];
-    const len = w ? w.userData.len : 0.1;
-    out.set(0, len, 0);
-    this.weaponGroup.localToWorld(out);
-    return out;
+    out.set(0, w ? w.userData.len : 0.1, 0).applyQuaternion(this.weaponGroup.quaternion).add(this.weaponGroup.position);
+    return this.root.localToWorld(out);
   }
-}
 
-function damp(a, b, lambda, dt) {
-  return lerp(a, b, 1 - Math.exp(-lambda * dt));
-}
-
-function buildWeapons() {
-  const list = [null];
-  // 铁管
-  const pipe = new THREE.Group();
-  const p1 = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.78, 10), MAT.steel);
-  p1.position.y = 0.3;
-  const p2 = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.05, 10), MAT.darkMetal);
-  p2.position.y = 0.68;
-  pipe.add(p1, p2);
-  pipe.userData.len = 0.7;
-  list.push(pipe);
-  // 铁链
-  const chain = new THREE.Group();
-  for (let i = 0; i < 13; i += 1) {
-    const link = new THREE.Mesh(new THREE.TorusGeometry(0.035, 0.011, 5, 10), MAT.steel);
-    link.position.set(Math.sin(i * 0.35) * 0.02 * i * 0.2, 0.04 + i * 0.065, 0);
-    link.rotation.set(0, i % 2 ? Math.PI / 2 : 0, 0);
-    link.scale.y = 1.4;
-    chain.add(link);
+  dispose() {
+    this.outfit.dispose();
+    this.skel.dispose();
   }
-  const wrap = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.12, 8), MAT.leather);
-  chain.add(wrap);
-  chain.userData.len = 0.86;
-  list.push(chain);
-  // 球棒
-  const bat = new THREE.Mesh(new THREE.LatheGeometry(
-    [[0, -0.1], [0.03, -0.1], [0.022, -0.08], [0.02, 0.2], [0.035, 0.45], [0.048, 0.66], [0.046, 0.72], [0, 0.73]].map(([r, y]) => new THREE.Vector2(r, y)), 12,
-  ), MAT.wood);
-  bat.castShadow = true;
-  const batG = new THREE.Group();
-  batG.add(bat);
-  batG.userData.len = 0.7;
-  list.push(batG);
-  // 电击棒
-  const prod = new THREE.Group();
-  const h = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.028, 0.3, 8), MAT.black);
-  h.position.y = 0.05;
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.32, 8), paint(0xf2c418, { metal: 0.2, rough: 0.4 }));
-  body.position.y = 0.36;
-  const tip = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 6), MAT.cyanGlow);
-  tip.position.y = 0.56;
-  for (const x of [-0.02, 0.02]) {
-    const prong = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.08, 4), MAT.chrome);
-    prong.position.set(x, 0.58, 0);
-    prod.add(prong);
-  }
-  prod.add(h, body, tip);
-  prod.userData.len = 0.6;
-  list.push(prod);
-  // 警棍
-  const baton = new THREE.Group();
-  const b1 = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, 0.66, 10), MAT.black);
-  b1.position.y = 0.26;
-  const b2 = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.14, 8), MAT.black);
-  b2.rotation.z = Math.PI / 2;
-  b2.position.set(0.07, 0.05, 0);
-  baton.add(b1, b2);
-  baton.userData.len = 0.6;
-  list.push(baton);
-  for (const w of list) if (w) w.traverse((o) => { if (o.isMesh) o.castShadow = true; });
-  return list;
 }

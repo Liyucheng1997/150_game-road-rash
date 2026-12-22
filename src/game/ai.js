@@ -49,6 +49,15 @@ export function rivalControl(r, race, dt) {
     else if (ds < -600) topMul *= 1.22;
     else if (ds < -260) topMul *= 1.1;
   }
+  // 清场任务：对手不许掉队也不许跑远
+  let hunt = false;
+  if (race.mission && race.mission.type === 'takedown') {
+    // 两人贴身缠斗，其余在前后游走等位
+    const order = race.rivals.filter((o) => o.riding).sort((a, b) => Math.abs(a.s - player.riderS) - Math.abs(b.s - player.riderS)).indexOf(r);
+    hunt = order < 2;
+    const off = hunt ? (order ? 1.5 : 0) : order % 2 ? 11 : -10;
+    topMul = clamp(((player.riding ? player.v : 26) + clamp((off - ds) * 0.5, -15, 24)) / r.stats.maxSpeed, 0.3, 1.55);
+  }
   ctl.topMul = topMul;
   const vCurve = curveLimit(r, race, 9 + r.skill * 5);
   if (r.v > vCurve + 2) ctl.brake = clamp((r.v - vCurve) / 8, 0.2, 1);
@@ -78,9 +87,9 @@ export function rivalControl(r, race, dt) {
   }
 
   // 战斗：好斗的人贴近玩家，记仇的人更狠
-  const aggr = r.aggr * race.def.aggr + Math.min(0.4, (r.grudge || 0) * 0.08);
+  const aggr = Math.max(hunt ? 0.75 : 0, r.aggr * race.def.aggr + Math.min(0.4, (r.grudge || 0) * 0.08));
   const nearPlayer = player.riding && Math.abs(ds) < 7;
-  if (nearPlayer && aggr > 0.45 && race.state === 'racing') {
+  if (nearPlayer && (aggr > 0.45 || r.isBoss) && race.state === 'racing') {
     const side = r.x > player.x ? 1 : -1;
     tx = player.x + side * (1.3 + (1 - aggr) * 0.8);
     // 在玩家身边保持速度
@@ -121,6 +130,46 @@ export function rivalControl(r, race, dt) {
     ctl.nitro = true;
   }
   if (race.state === 'finished' && r.finishTime != null) ctl.throttle = 0.5;
+  return ctl;
+}
+
+// 头目：始终缠在玩家身边，轮流使用招式。每招都有红光前摇，给玩家反应时间
+export function bossControl(r, race, dt) {
+  const player = race.player;
+  const ctl = rivalControl(r, race, dt);
+  const ds = r.s - player.riderS;
+  const pv = player.riding ? player.v : 24;
+  const lv = r.rageLv || 0;
+  // 粘人速度
+  let want = pv + clamp((2.5 - ds) * 0.55, -14, 26);
+  if (ds > 70) want = Math.min(want, 20);
+  ctl.topMul = clamp(want / r.stats.maxSpeed, 0.25, 1.6);
+  if (r.v > want + 3) ctl.brake = clamp((r.v - want) / 14, 0, 0.7);
+  if (!player.riding) return ctl;
+
+  r.moveT = (r.moveT ?? 5) - dt;
+  if (r.tele) {
+    r.tele.t -= dt;
+    if (r.tele.t <= 0) {
+      const m = r.tele.k;
+      r.tele = null;
+      race.bossMove(r, m);
+    }
+  } else if (r.moveT <= 0 && Math.abs(ds) < 14 && r.stun <= 0 && race.state === 'racing') {
+    r.moveT = 5.2 - lv * 0.7 + Math.random() * 2;
+    const list = race.mission.def.moves;
+    const k = list[Math.floor(Math.random() * list.length)];
+    r.tele = { k, t: k === 'heavy' ? 0.05 : 0.75 - lv * 0.06 };
+    if (k !== 'heavy') race.onTele(r, k);
+  }
+  if (r.tele && r.tele.k === 'ram') ctl.steer = steerTo(r, race, clamp(player.x + (r.x > player.x ? 3.6 : -3.6), -(EDGE - 0.6), EDGE - 0.6));
+  if (r.ramT > 0) { r.ramT -= dt; ctl.steer = Math.sign(player.x - r.x); }
+  if (r.dashT > 0) { r.dashT -= dt; ctl.topMul = 1.7; ctl.brake = 0; ctl.nitro = true; }
+  if (r.dropN > 0 && ds > 3) {
+    r.dropCd = (r.dropCd || 0) - dt;
+    ctl.steer = steerTo(r, race, clamp(player.x, -7, 7));
+    if (r.dropCd <= 0) { r.dropCd = 0.38; r.dropN -= 1; race.mission.haz.add(r.dropK, r.s - 1.5, r.x, { owner: r }); }
+  }
   return ctl;
 }
 

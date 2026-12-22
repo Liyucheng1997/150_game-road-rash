@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { WEAPONS } from '../data.js';
+import { WEAPON_CH, burst } from './glyph.js';
 import { clamp, formatTime, hexCss } from '../core/util.js';
 
 // 比赛 HUD：名次、计时、小地图、转速表、体力/车况/氮气、武器、连击、事件流、名牌、后方雷达、通缉星级
@@ -17,7 +18,14 @@ export class Hud {
       <div class="hud-top-left">
         <div class="hud-rank"><b data-rank>8</b><sup data-rank-suf>th</sup><small>/ 8</small></div>
         <div class="hud-qual" data-qual></div>
+        <div class="hud-obj" data-obj><small></small><b></b><em></em><i class="ob-bar"><u></u></i></div>
       </div>
+      <div class="hud-boss" data-boss><b data-boss-n></b><div class="bs-bar"><i data-boss-hp></i></div><span class="bs-pips" data-boss-p></span></div>
+      <div class="hud-radio" data-radio><img alt=""><div><b></b><p></p></div></div>
+      <div class="hud-pows" data-pows></div>
+      <div class="hud-ko" data-ko><b>K.O.</b><small></small></div>
+      <div class="hud-rage-in" data-ragein><b>暴走</b></div>
+      <div class="hud-rage-frame" data-ragef></div>
       <div class="hud-top-center">
         <div class="hud-time" data-time>0:00.0</div>
         <div class="hud-track" data-track></div>
@@ -31,10 +39,11 @@ export class Hud {
       <div class="hud-lights" data-lights><i></i><i></i><i></i></div>
       <div class="hud-launch" data-launch><div class="launch-bar"><i data-launch-fill></i><span class="launch-zone"></span></div><small>按住油门，GO 时指针在绿区 = 完美起步</small></div>
       <div class="hud-bottom-left">
-        <div class="hud-weapon"><span class="w-icon" data-w-icon>✊</span><span class="w-name" data-w-name>拳头</span><span class="charge" data-charge><i></i></span></div>
+        <div class="hud-weapon"><span class="w-icon stamp" data-w-icon>拳</span><span class="w-name" data-w-name>拳头</span><span class="charge" data-charge><i></i></span></div>
         <div class="bar-row"><label>体力</label><div class="bar"><i class="st" data-stamina></i></div></div>
         <div class="bar-row"><label>车况</label><div class="bar"><i class="hp" data-hp></i></div></div>
         <div class="bar-row"><label>氮气</label><div class="bar"><i class="nitro" data-nitro></i></div><em class="draft" data-draft>尾流</em></div>
+        <div class="bar-row"><label>怒气</label><div class="bar"><i class="rage" data-rage></i></div><em class="ragek" data-ragek>Q 暴走</em></div>
       </div>
       <div class="hud-tach"><canvas data-tach width="220" height="220"></canvas></div>
       <div class="hud-radar left" data-radar-l><span>◀</span><b></b></div>
@@ -48,6 +57,7 @@ export class Hud {
       lights: q('[data-lights]'), launch: q('[data-launch]'), launchFill: q('[data-launch-fill]'),
       wIcon: q('[data-w-icon]'), wName: q('[data-w-name]'), charge: q('[data-charge]'),
       stamina: q('[data-stamina]'), hp: q('[data-hp]'), nitro: q('[data-nitro]'), draft: q('[data-draft]'), tach: q('[data-tach]'),
+      obj: q('[data-obj]'), boss: q('[data-boss]'), bossN: q('[data-boss-n]'), bossHp: q('[data-boss-hp]'), bossP: q('[data-boss-p]'), radio: q('[data-radio]'), pows: q('[data-pows]'), ko: q('[data-ko]'), rageIn: q('[data-ragein]'), rageF: q('[data-ragef]'), rage: q('[data-rage]'), rageK: q('[data-ragek]'),
       radarL: q('[data-radar-l]'), radarR: q('[data-radar-r]'),
     };
     this.tachCtx = this.el.tach.getContext('2d');
@@ -67,7 +77,16 @@ export class Hud {
   setup(race) {
     this.race = race;
     const def = race.def;
-    this.el.track.textContent = `${def.theme.name} · 第 ${def.level} 级`;
+    this.el.track.textContent = def.mission ? `${def.mission.name} · ${def.theme.name}` : `${def.theme.name} · 第 ${def.level} 级`;
+    const plain = !def.mission || def.mission.type === 'race' || def.mission.type === 'duel';
+    this.el.rank.parentElement.style.display = plain ? '' : 'none';
+    this.el.qual.style.display = def.mission ? 'none' : '';
+    this.total = race.rivals.length + 1;
+    this.el.rank.parentElement.querySelector('small').textContent = `/ ${this.total}`;
+    this.el.boss.classList.remove('on');
+    this.el.radio.classList.remove('on');
+    for (const k of ['rageF', 'rageIn', 'ko']) this.el[k].classList.remove('on');
+    this.el.pows.innerHTML = '';
     this.el.feed.innerHTML = '';
     this.el.banner.className = 'hud-banner';
     this.el.count.className = 'hud-count';
@@ -167,6 +186,63 @@ export class Hud {
     }
   }
 
+  // ---------------------------------------------------------------- 漫画演出
+
+  // 命中拟声爆炸框
+  pow(pos, weapon, heavy, counter) {
+    const words = { '-1': ['嘭！', '踹！'], 0: ['砰！', '啪！', '咚！'], 1: ['铛！', '哐！'], 2: ['哗！', '抽！'], 3: ['咔！', '梆！'], 4: ['滋！', '噼啪！'], 5: ['啪！', '梆！'], 6: ['铛！', '咔！'], 7: ['咣——！', '当！'], 8: ['唰！', '锵！'] }[weapon] || ['砰！'];
+    tmp.copy(pos).project(this.camera);
+    if (tmp.z > 1) return;
+    const d = document.createElement('div');
+    d.className = `pow${heavy ? ' heavy' : ''}${counter ? ' counter' : ''}`;
+    d.innerHTML = `${burst(heavy ? 14 : 11)}<b>${counter ? '反击！' : words[Math.floor(Math.random() * words.length)]}</b>`;
+    d.style.left = `${(tmp.x * 0.5 + 0.5) * 100}%`;
+    d.style.top = `${(-tmp.y * 0.5 + 0.5) * 100 - 6}%`;
+    d.style.setProperty('--r', `${(Math.random() * 34 - 17).toFixed(0)}deg`);
+    this.el.pows.appendChild(d);
+    while (this.el.pows.children.length > 5) this.el.pows.firstChild.remove();
+    setTimeout(() => d.remove(), 620);
+  }
+
+  // 重播一次性动画，结束后摘掉类名，避免 HUD 隐藏再显示时重放
+  replay(el, cls = 'on') {
+    el.classList.remove(cls);
+    void el.offsetWidth;
+    el.classList.add(cls);
+    if (el !== this.el.radio) el.onanimationend = (e) => { if (e.target === el) el.classList.remove(cls); };
+  }
+
+  ko(env, r) {
+    this.el.ko.querySelector('small').textContent = `${r.name}${env ? ' · 借刀击倒' : ''}`;
+    this.replay(this.el.ko);
+  }
+
+  rageStart() {
+    this.replay(this.el.rageIn);
+    this.el.rageF.classList.add('on');
+  }
+
+  tele(r, name) {
+    const l = this.labelFor(r);
+    l.tele.textContent = name;
+    this.replay(l.tele);
+  }
+
+  bossIntro(name) {
+    this.banner(name, 'boss');
+    setTimeout(() => { this.el.banner.className = 'hud-banner'; }, 1700);
+  }
+
+  radio(id, name, text) {
+    const e = this.el.radio;
+    e.querySelector('img').src = this.portrait ? this.portrait(id) : '';
+    e.querySelector('b').textContent = name;
+    e.querySelector('p').textContent = text;
+    this.replay(e);
+    clearTimeout(this.radioT);
+    this.radioT = setTimeout(() => e.classList.remove('on'), 2600 + text.length * 95);
+  }
+
   flash() {
     this.el.vig.classList.remove('hit');
     void this.el.vig.offsetWidth;
@@ -186,11 +262,11 @@ export class Hud {
     if (!l) {
       const el = document.createElement('div');
       el.className = `tag${r.kind === 'cop' ? ' cop' : ''}`;
-      el.innerHTML = `<span class="tag-name"></span><span class="tag-warn">!</span><span class="tag-bubble"></span><i class="tag-hp"><b></b></i>`;
+      el.innerHTML = `<span class="tag-name"></span><span class="tag-warn">!</span><span class="tag-bubble"></span><span class="tag-tele"></span><i class="tag-hp"><b></b></i>`;
       el.querySelector('.tag-name').textContent = r.name;
       el.style.setProperty('--c', hexCss(r.color));
       this.el.labels.appendChild(el);
-      l = { el, warn: el.querySelector('.tag-warn'), bubble: el.querySelector('.tag-bubble'), hp: el.querySelector('.tag-hp b') };
+      l = { el, warn: el.querySelector('.tag-warn'), bubble: el.querySelector('.tag-bubble'), tele: el.querySelector('.tag-tele'), hp: el.querySelector('.tag-hp b') };
       this.labels.set(r, l);
     }
     return l;
@@ -223,7 +299,7 @@ export class Hud {
     e.time.textContent = formatTime(Math.max(0, race.state === 'countdown' ? 0 : p.finishTime ?? race.time));
     const left = Math.max(0, race.track.length - p.riderS);
     e.dist.textContent = `${(left / 1000).toFixed(2)} km`;
-    e.stars.textContent = race.heat > 0.05 ? '★'.repeat(Math.ceil(race.heat)) + '☆'.repeat(3 - Math.ceil(race.heat)) : '';
+    e.stars.textContent = race.heat > 0.05 ? '通缉 ' + '★'.repeat(Math.ceil(race.heat)) + '☆'.repeat(3 - Math.ceil(race.heat)) : '';
     e.stars.classList.toggle('on', race.heat > 0.05);
 
     e.stamina.style.width = `${clamp((p.stamina / p.maxStamina) * 100, 0, 100)}%`;
@@ -235,7 +311,7 @@ export class Hud {
     const w = WEAPONS[p.weapon];
     if (this.lastWeapon !== p.weapon) {
       this.lastWeapon = p.weapon;
-      e.wIcon.textContent = w.icon;
+      e.wIcon.textContent = WEAPON_CH[p.weapon] || '拳';
       e.wName.textContent = w.name;
       e.wIcon.parentElement.classList.remove('pop');
       void e.wIcon.offsetWidth;
@@ -245,6 +321,35 @@ export class Hud {
     e.charge.style.setProperty('--k', ch);
     e.charge.classList.toggle('on', race.charging && race.chargeT > 0.08);
     e.charge.classList.toggle('full', ch >= 1);
+
+    // 怒气
+    e.rage.style.width = `${race.rage}%`;
+    const full = race.rage >= 100 && race.rageT <= 0;
+    e.rage.classList.toggle('full', full);
+    e.rageK.classList.toggle('on', full);
+    e.rageF.classList.toggle('on', race.rageT > 0);
+    // 任务目标
+    const o = race.mission && race.mission.hud();
+    e.obj.classList.toggle('on', !!o);
+    if (o) {
+      e.obj.children[0].textContent = o.t;
+      e.obj.children[1].textContent = o.v;
+      e.obj.children[2].textContent = o.sub || '';
+      e.obj.children[3].style.display = o.bar != null ? '' : 'none';
+      if (o.bar != null) e.obj.children[3].firstChild.style.width = `${clamp(o.bar, 0, 1) * 100}%`;
+      e.obj.classList.toggle('ok', !!o.ok);
+      e.obj.classList.toggle('danger', !!o.danger);
+      e.obj.classList.toggle('warn', !!o.warn);
+    }
+    if (race.boss) {
+      const b = race.boss;
+      const m = race.mission.def;
+      e.boss.classList.toggle('on', race.state !== 'countdown');
+      e.bossN.textContent = b.name;
+      e.bossHp.style.width = `${clamp(b.stamina / b.maxStamina, 0, 1) * 100}%`;
+      const left = m.bossHp - race.mission.phase;
+      if (this.bossLeft !== left) { this.bossLeft = left; e.bossP.innerHTML = Array.from({ length: m.bossHp }, (_, i) => `<i class="${i < left ? 'on' : ''}"></i>`).join(''); }
+    }
 
     // 连击
     if (race.combo >= 2) {
@@ -380,7 +485,7 @@ export class Hud {
       if (r.isPlayer) continue;
       const l = this.labelFor(r);
       const ds = r.riderS - view;
-      if (!this.names || ds < -6 || ds > 150 || !r.mesh.visible) {
+      if ((!this.names && !r.isBoss) || race.koCam || ds < -6 || ds > 150 || !r.mesh.visible) {
         l.el.style.display = 'none';
         continue;
       }

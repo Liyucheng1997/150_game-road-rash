@@ -149,6 +149,16 @@ export class AudioSys {
     this.skid = this.loop('bandpass', 2300, 6);
     this.gravel = this.loop('lowpass', 700, 1);
     this.hiss = this.loop('highpass', 2500, 0.8);
+    this.rumble = this.loop('lowpass', 130, 0.9);
+    this.rainL = this.loop('highpass', 3800, 0.5);
+    this.heliL = this.loop('lowpass', 420, 1.2);
+    this.heliAm = ctx.createOscillator();
+    this.heliAm.type = 'sawtooth';
+    this.heliAm.frequency.value = 12;
+    const hg = ctx.createGain();
+    hg.gain.value = 0.9;
+    this.heliAm.connect(hg).connect(this.heliL.g2.gain);
+    this.heliAm.start();
     this.gravelAm = ctx.createOscillator();
     this.gravelAm.type = 'square';
     this.gravelAm.frequency.value = 23;
@@ -253,6 +263,9 @@ export class AudioSys {
     set(this.skid.g.gain, clamp(s.skid || 0, 0, 1) * 0.12);
     set(this.gravel.g.gain, clamp(s.gravel || 0, 0, 1) * 0.22);
     set(this.hiss.g.gain, s.nitro ? 0.09 : 0, 0.05);
+    set(this.rumble.g.gain, clamp(s.rumble || 0, 0, 1) * 1.5, 0.2);
+    set(this.rainL.g.gain, s.rain ? 0.05 : 0, 0.4);
+    set(this.heliL.g.gain, s.heli ? 0.5 : 0, 0.3);
     set(this.sirenGain.gain, s.siren ? s.siren.vol * 0.06 : 0, 0.15);
     if (s.siren) set(this.sirenPan.pan, s.siren.pan);
   }
@@ -483,6 +496,70 @@ export class AudioSys {
         break;
       }
       case 'siren_start':
+        this.tone(o, 'triangle', 700, 1300, t, 0.35, 0.12);
+        this.tone(o, 'triangle', 1300, 700, t + 0.35, 0.4, 0.12);
+        break;
+      case 'hit_pan':
+        for (const [f, v] of [[410, 0.42], [1010, 0.3], [1730, 0.24], [2660, 0.16]]) this.tone(o, 'sine', f * P, f * 0.995 * P, t, 0.85 * H, v * H);
+        this.hit(o, 'lowpass', 1600, 300, 0.7, t, 0.06, 0.8);
+        break;
+      case 'hit_blade':
+        this.hit(o, 'highpass', 5200, 8000, 1.4, t, 0.16, 0.6 * H);
+        for (const f of [2900, 4350]) this.tone(o, 'sine', f, f * 1.02, t, 0.4, 0.12);
+        this.tone(o, 'sine', 120, 50, t, 0.12, 0.6);
+        break;
+      case 'radio':
+        this.hit(o, 'bandpass', 2600, 1800, 2.5, t, 0.09, 0.28);
+        this.tone(o, 'square', 1180, 1180, t + 0.07, 0.05, 0.05);
+        break;
+      case 'beep':
+        this.tone(o, 'square', 1480 * P, 1480 * P, t, 0.09, 0.16);
+        break;
+      case 'burst':
+        this.hit(o, 'highpass', 1800, 400, 0.7, t, 0.5, 0.8);
+        this.tone(o, 'sine', 160, 50, t, 0.16, 0.9);
+        break;
+      case 'skid':
+        this.hit(o, 'bandpass', 2300, 1700, 8, t, 0.6, 0.7);
+        break;
+      case 'tele':
+        this.tone(o, 'sawtooth', 220, 660, t, 0.4, 0.16);
+        this.tone(o, 'square', 110, 330, t, 0.4, 0.1);
+        break;
+      case 'rage':
+        this.tone(o, 'sine', 48, 28, t, 1.4, 1.3);
+        this.tone(o, 'sawtooth', 90, 45, t, 1.1, 0.35);
+        this.hit(o, 'lowpass', 3000, 120, 1, t, 1.2, 0.8);
+        break;
+      case 'rage_ready':
+        [330, 440, 660].forEach((f, i) => this.tone(o, 'sawtooth', f, f, t + i * 0.07, 0.2, 0.1));
+        break;
+      case 'rage_end':
+        this.tone(o, 'sawtooth', 160, 420, t, 0.4, 0.14);
+        this.hit(o, 'bandpass', 400, 3000, 1, t, 0.4, 0.3);
+        break;
+      case 'thunder':
+        this.hit(o, 'lowpass', 900, 60, 0.6, t + 0.15, 2.6, 0.9);
+        this.tone(o, 'sine', 55, 25, t + 0.12, 1.8, 0.7);
+        break;
+      case 'talk': {
+        // 角色说话的"叽咕"声：共振峰短音
+        const f0 = 150 * P * (0.9 + Math.random() * 0.25);
+        const g = this.ctx.createGain();
+        this.env(g, t, 0.006, 0.12, 0.055);
+        const v = this.ctx.createOscillator();
+        v.type = 'sawtooth';
+        v.frequency.setValueAtTime(f0, t);
+        v.frequency.linearRampToValueAtTime(f0 * (0.9 + Math.random() * 0.25), t + 0.07);
+        for (const ff of [450 + Math.random() * 450, 1200 + Math.random() * 900]) { const bp = this.ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = ff; bp.Q.value = 6; v.connect(bp).connect(g); }
+        g.connect(o);
+        v.start(t);
+        v.stop(t + 0.1);
+        break;
+      }
+      case 'slam':
+        this.tone(o, 'sine', 100, 32, t, 0.35, 1);
+        this.hit(o, 'lowpass', 2400, 200, 0.7, t, 0.18, 0.7);
         break;
       case 'click':
         this.tone(o, 'square', 1200, 900, t, 0.04, 0.08);

@@ -7,8 +7,8 @@ export function setupTouch(root, input, onPause) {
       <button data-k="left">◀</button><button data-k="right">▶</button>
     </div>
     <div class="tc-right">
-      <button data-k="attack" class="atk">👊</button><button data-k="kick" class="kick">🦶</button>
-      <button data-k="nitro" class="nitro">N₂O</button>
+      <button data-k="attack" class="atk">拳</button><button data-k="kick" class="kick">踢</button>
+      <button data-k="rage" class="rage">怒</button><button data-k="nitro" class="nitro">氮</button>
       <button data-k="down" class="brake">刹</button><button data-k="up" class="gas">油</button>
     </div>
     <button class="tc-pause" data-pause>❚❚</button>`;

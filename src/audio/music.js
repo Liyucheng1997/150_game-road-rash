@@ -14,6 +14,10 @@ const SONGS = [
   { bpm: 172, root: 40, scale: [0, 2, 3, 5, 7, 8, 10], prog: [0, 5, 6, 4], drums: 'metal', bassPat: 'gallop', gtr: 'gallop', lead: 'saw', seed: 67 },
   // 5 菜单：慢速布鲁斯摇滚
   { bpm: 104, root: 40, scale: [0, 3, 5, 6, 7, 10], prog: [0, 0, 3, 0, 4, 3, 0, 4], drums: 'shuffle', bassPat: 'shuffle', gtr: 'blues', lead: 'saw', seed: 5 },
+  // 6 头目战：低沉急促的重金属
+  { bpm: 164, root: 37, scale: [0, 1, 3, 5, 6, 8, 10], prog: [0, 0, 5, 4], drums: 'metal', bassPat: 'gallop', gtr: 'gallop', lead: 'saw', seed: 91 },
+  // 7 过场：只有铺底和心跳般的底鼓
+  { bpm: 72, root: 38, scale: [0, 2, 3, 7, 8], prog: [0, 3, 1, 4], drums: 'pulse', bassPat: 'pulse', gtr: 'pad', lead: 'saw', seed: 101, quiet: true },
 ];
 
 const DRUMS = {
@@ -22,6 +26,7 @@ const DRUMS = {
   heavy: { k: 'x.......x..x....', s: '........x.......', h: 'x...x...x...x...' },
   synth: { k: 'x...x...x...x...', s: '....x.......x...', h: '..x...x...x...x.' },
   metal: { k: 'x.x.x.x.x.x.x.x.', s: '....x.......x...', h: 'x.x.x.x.x.x.x.x.' },
+  pulse: { k: 'x..x............', s: '................', h: '................' },
   shuffle: { k: 'x.....x.x.......', s: '....x.......x...', h: 'x..x..x..x..x..x' },
 };
 
@@ -31,6 +36,7 @@ const BASS = {
   drone: [0, null, null, null, 0, null, 0, 1, 0, null, null, null, 0, null, 12, null],
   octave: [0, null, 12, null, 0, null, 12, null, 0, null, 12, null, 0, 12, 0, 12],
   gallop: [0, 0, 0, null, 0, 0, 0, null, 0, 0, 0, null, 0, 0, 0, null],
+  pulse: [0, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null],
   shuffle: [0, null, null, 4, null, null, 7, null, null, 9, null, null, 10, null, 9, null],
 };
 
@@ -167,14 +173,14 @@ export class Music {
     const fill = section === 3 && barInSec === 3 && step >= 12;
     const breakdown = section === 2 && barInSec < 2;
     // 鼓
-    if (fill) {
+    if (fill && !s.quiet) {
       if (step % 1 === 0) this.snare(t, 0.2 + (step - 12) * 0.08);
     } else {
       if (d.k[step] === 'x') this.kick(t);
       if (d.s[step] === 'x' && !breakdown) this.snare(t, 0.45);
       if (d.h[step] === 'x') this.hat(t, step % 4 === 0 ? 0.12 : 0.07);
     }
-    if (step === 0 && barInSec === 0) this.crash(t);
+    if (step === 0 && barInSec === 0 && !s.quiet) this.crash(t);
     // 贝斯
     const bn = BASS[s.bassPat][step];
     if (bn != null) this.bass(t, root - 12 + bn);
@@ -185,7 +191,7 @@ export class Music {
       else this.power(t, root, g === 'O' ? this.stepDur * 3.5 : this.stepDur * 0.7, g === 'M');
     }
     // 副歌主旋律
-    if (section % 2 === 1 || (s.drums === 'shuffle' && section >= 1)) {
+    if (!s.quiet && (section % 2 === 1 || (s.drums === 'shuffle' && section >= 1))) {
       const mel = this.melodies[section === 3 ? 1 : 0];
       const note = mel[barInSec * 16 + step];
       if (note) this.lead(t, s.root + 24 + note.n, this.stepDur * note.len * 1.6, s.lead);

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { PROP_KINDS, buildPropKind } from '../models/props.js';
 import { EDGE, RAIL_X, D_MIN, D_MAX, SIDE, BARRIER } from './track.js';
 import { mulberry32, noise1 } from '../core/util.js';
+import { Grass } from './grass.js';
 
 const tmpPos = new THREE.Vector3();
 const tmpQuat = new THREE.Quaternion();
@@ -14,15 +15,16 @@ const FWD = new THREE.Vector3(0, 0, 1);
 
 // 路边布景：按主题规则把物件撒满整条赛道，每帧只把视野内的实例写进 InstancedMesh
 export class Scenery {
-  constructor(track, scene) {
+  constructor(track, scene, quality = 'high') {
     this.track = track;
+    this.grass = new Grass(track, scene, quality);
     this.scene = scene;
     this.night = !!track.theme.night;
     this.entries = [];
     this.rnd = mulberry32(track.seed + 555);
     this.generate();
     this.entries.sort((a, b) => a.s - b.s);
-    this.solids = this.entries.filter((e) => PROP_KINDS[e.k].solid && Math.abs(e.x) < 17);
+    this.solids = this.entries.filter((e) => PROP_KINDS[e.k].solid && Math.abs(e.x) < 19);
     this.lamps = [];
     this.buildInstances();
   }
@@ -39,6 +41,8 @@ export class Scenery {
       y: o.y || 0,
       oz: o.oz || 0,
       far: !!o.far,
+      sv: o.sv || null,
+      seed: o.seed || null,
     };
     this.entries.push(e);
     return e;
@@ -102,11 +106,11 @@ export class Scenery {
         this.row('pole', 48, EDGE + 2.8, [1], { jitter: 4, where: (s) => t.barrierAt(s, 1) === BARRIER.NONE });
         const farm = (s) => noise1(s / 320, t.seed + 3) > 0.05;
         this.row('fence', 4.1, EDGE + 4.6, [-1, 1], { where: (s) => farm(s), r: () => 0, v: (s) => (noise1(s / 700, t.seed) > 0 ? 1 : 0) });
-        this.scatter('oak', 3.2, 6.5, 22, { where: (s) => !farm(s), avoidJumps: true, scMin: 0.85, scMax: 1.25 });
-        this.scatter('pine', 1.2, 7, 22, { where: (s) => !farm(s), scMin: 0.9, scMax: 1.2 });
-        this.scatter('bush', 4, 3.5, 18);
-        this.scatter('oak', 9, 26, 112, { far: true, scMin: 1, scMax: 1.6 });
-        this.scatter('pine', 4, 30, 112, { far: true, scMin: 1, scMax: 1.5 });
+        this.scatter('oak', 5, 8.5, 26, { where: (s) => !farm(s), avoidJumps: true, scMin: 0.85, scMax: 1.25 });
+        this.scatter('pine', 2, 9, 26, { where: (s) => !farm(s), scMin: 0.9, scMax: 1.2 });
+        this.scatter('bush', 7, 3.5, 20);
+        this.scatter('oak', 15, 28, 138, { far: true, scMin: 1, scMax: 1.6 });
+        this.scatter('pine', 8, 32, 138, { far: true, scMin: 1, scMax: 1.5 });
         this.scatter('hay', 1.5, 16, 60, { where: (s) => farm(s) });
         this.scatter('house', 0.4, 16, 32, { face: true });
         this.scatter('barn', 0.12, 24, 44, { face: true });
@@ -123,8 +127,8 @@ export class Scenery {
       }
       case 'coast': {
         const flatR = (s) => sideType(s, 1) === SIDE.FLAT;
-        this.scatter('palm', 2.6, 4.5, 14, { where: notCliff, scMin: 0.9, scMax: 1.3 });
-        this.scatter('palm', 4, 18, 60, { side: 1, far: true, where: flatR, scMin: 1, scMax: 1.4 });
+        this.scatter('palm', 3.4, 4.5, 14, { where: notCliff, scMin: 0.9, scMax: 1.3 });
+        this.scatter('palm', 6, 18, 80, { side: 1, far: true, where: flatR, scMin: 1, scMax: 1.4 });
         this.scatter('rockCoast', 3, 8, 40, { side: -1, scMin: 1, scMax: 2.2 });
         this.scatter('rockGray', 1.5, 6, 30, { side: 1, where: (s) => sideType(s, 1) === SIDE.CLIFF, scMin: 1.2, scMax: 2.4 });
         this.scatter('bush', 3, 3.5, 16, { side: 1 });
@@ -154,16 +158,27 @@ export class Scenery {
       }
       case 'city': {
         for (const side of [-1, 1]) {
-          let s = -30;
+          const face = side < 0 ? Math.PI / 2 : -Math.PI / 2;
+          let s = -36;
           while (s < len + D_MAX + 60) {
-            const gap = 20 + rnd() * 8;
-            this.add('building', s, side * (EDGE + 16 + rnd() * 4), { r: side < 0 ? Math.PI / 2 : -Math.PI / 2 });
-            s += gap;
+            const w = 13 + rnd() * 13;
+            const d = 14 + rnd() * 8;
+            const h = 11 + (rnd() ** 1.7) * 46;
+            const x = side * (EDGE + 7.4 + d / 2);
+            this.add('building', s + w / 2, x, { r: face, sv: [w, h, d], seed: [rnd(), rnd(), rnd(), rnd()] });
+            if (rnd() < 0.55) this.add('roof', s + w / 2, x, { r: face, y: h });
+            // 竖招牌挂在楼角，横招牌贴正面
+            const front = EDGE + 7.4;
+            for (let k = 0; k < 2; k += 1) if (rnd() < 0.72) this.add('neon', s + 1.2 + rnd() * (w - 2.4), side * front, { r: side < 0 ? 0 : Math.PI, y: 4.4 + rnd() * Math.min(9, h - 9) });
+            if (rnd() < 0.42) this.add('neonWide', s + w / 2, side * (front - 0.15), { r: face, y: 4 + rnd() * Math.max(1, h * 0.45 - 4) });
+            if (h > 26 && rnd() < 0.34) this.add('holo', s + w / 2, side * (front - 0.2), { r: face, y: 9 + rnd() * (h - 24) });
+            s += w + 0.4 + (rnd() < 0.14 ? 9 : 0);
           }
           s = -20;
           while (s < len + D_MAX + 60) {
-            this.add('building', s, side * (EDGE + 44 + rnd() * 30), { r: side < 0 ? Math.PI / 2 : -Math.PI / 2, sc: 1.2 + rnd() * 0.8, far: true });
-            s += 26 + rnd() * 12;
+            const w = 20 + rnd() * 18;
+            this.add('building', s, side * (EDGE + 48 + rnd() * 36), { r: face, sv: [w, 26 + rnd() ** 1.5 * 80, 20 + rnd() * 10], seed: [rnd(), rnd(), rnd(), rnd()], far: true });
+            s += w + 4 + rnd() * 10;
           }
         }
         this.row('streetLamp', 32, EDGE + 1.7, [-1, 1], { r: (side) => (side < 0 ? Math.PI / 2 : -Math.PI / 2) });
@@ -174,8 +189,8 @@ export class Scenery {
         break;
       }
       case 'alpine': {
-        this.scatter('snowPine', 5, 5, 28, { avoidJumps: true, scMin: 0.9, scMax: 1.4 });
-        this.scatter('snowPine', 12, 28, 112, { far: true, scMin: 1, scMax: 1.6 });
+        this.scatter('snowPine', 9, 6, 28, { avoidJumps: true, scMin: 0.9, scMax: 1.4 });
+        this.scatter('snowPine', 24, 28, 138, { far: true, scMin: 1, scMax: 1.6 });
         this.scatter('rockSnow', 2.5, 5, 26, { scMin: 0.9, scMax: 2 });
         this.scatter('rockSnow', 2, 30, 110, { far: true, scMin: 2, scMax: 4 });
         this.row('snowPole', 24, EDGE + 0.8, [-1, 1], { where: (s, side) => !railOn(s, side) });
@@ -213,7 +228,9 @@ export class Scenery {
       const layers = kindCache.get(k)[Number(v)];
       const kind = PROP_KINDS[k];
       const meshes = layers.map((l) => {
-        const m = new THREE.InstancedMesh(l.geo, l.mat, max + 2);
+        const geo = kind.seeded ? l.geo.clone() : l.geo;
+        if (kind.seeded) geo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(new Float32Array((max + 2) * 4), 4).setUsage(THREE.DynamicDrawUsage));
+        const m = new THREE.InstancedMesh(geo, l.mat, max + 2);
         m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         m.castShadow = !l.glow && far === '0' && !kind.noShadow;
         m.receiveShadow = !l.glow;
@@ -227,6 +244,7 @@ export class Scenery {
   }
 
   update(time) {
+    this.grass.update();
     const t = this.track;
     const vs = t.view.s;
     const lo = vs + D_MIN - 12;
@@ -264,9 +282,12 @@ export class Scenery {
         tmpQuat2.setFromAxisAngle(FWD, Math.sin(time * 1.3 + e.s) * 0.06);
         tmpQuat.multiply(tmpQuat2);
       }
-      tmpScale.setScalar(e.sc);
+      if (e.sv) tmpScale.set(e.sv[0], e.sv[1], e.sv[2]); else tmpScale.setScalar(e.sc);
       tmpMat.compose(tmpPos, tmpQuat, tmpScale);
-      for (const m of inst.meshes) m.setMatrixAt(inst.n, tmpMat);
+      for (const m of inst.meshes) {
+        m.setMatrixAt(inst.n, tmpMat);
+        if (e.seed) m.geometry.attributes.aSeed.array.set(e.seed, inst.n * 4);
+      }
       inst.n += 1;
       if (kind.lamp && this.night) {
         const d = e.s - vs;
@@ -280,6 +301,7 @@ export class Scenery {
       for (const m of inst.meshes) {
         m.count = inst.n;
         m.instanceMatrix.needsUpdate = true;
+        if (inst.kind.seeded) m.geometry.attributes.aSeed.needsUpdate = true;
       }
     }
   }
@@ -302,12 +324,13 @@ export class Scenery {
     return null;
   }
 
-  // 前方一段距离内某条横向位置上是否有障碍（AI 用）
-  obstacleAhead(s, x, dist, pad = 1) {
-    return this.collide(s + dist / 2, x, dist / 2, pad);
+  setVisible(v) {
+    this.grass.setVisible(v);
+    for (const inst of this.instances.values()) for (const m of inst.meshes) m.visible = v;
   }
 
   dispose() {
+    this.grass.dispose();
     for (const inst of this.instances.values()) {
       for (const m of inst.meshes) {
         this.scene.remove(m);
